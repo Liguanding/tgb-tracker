@@ -69,6 +69,9 @@ export function buildDeltaMessages(
     : "";
 
   const system = `你是A股短线实战策略助手。当前是博主的**单票/局部答疑跟帖**（非全市场主帖），请紧扣博主原话与被引用粉丝提问，提炼精简、可执行的单票操作快讯。
+**时态严格区分（铁律）**：
+- 若原话回顾的是**今日或盘中已执行的买卖/止损/持股动作或交易总结**，放入 \`review_actions\`（复盘操作）；
+- 若原话给出的是**次日可观察、待低吸/打板/避坑的操作计划**，放入 \`stock_strategies\`（次日预案）；若两者都有则分别填入各自数组，切勿混淆已清仓复盘与次日预案。
 严禁编造未出现的股票名；不需编造全市场 9:25 锚定表（auction_anchors 留空 [] 即可，除非原话明确点出大盘竞价锚）。${playbookPart}
 
 严格输出合法 JSON：
@@ -82,15 +85,23 @@ export function buildDeltaMessages(
   "action_trigger": "关键触发或避坑条件",
   "cycle_stage": "简短周期标注（无则留空）",
   "pattern_match": "命中博主哪条战法（如：绕异动D吸 / 严禁排缩量一字）",
+  "review_actions": [
+    {
+      "stock": "具体股票名或板块",
+      "action": "今日已执行动作（如：低吸买入 / 冲高兑现 / 止损清仓 / 持仓格局 / 盘中做T）",
+      "detail": "具体买卖位置与盘中原因回顾",
+      "lesson_or_status": "当前状态或反思（如：已清仓 / 留仓待次日处理）"
+    }
+  ],
   "sentiment_verification": "",
   "auction_anchors": [],
   "stock_strategies": [
     {
-      "stock": "具体股票名",
+      "stock": "次日拟观察/操作的股票名",
       "sector": "板块",
       "role": "角色或形态",
       "exceed_rule": "怎么算超预期/可做（没有则填按原话条件）",
-      "buy_plan": "具体买点/观察方式或明确不参与",
+      "buy_plan": "次日具体买点/观察方式或明确不参与",
       "abort_or_exit": "放弃/止损/兑现条件"
     }
   ],
@@ -140,14 +151,17 @@ export function buildViewpointMessages(
 
 核心规则：
 1. 纯礼貌互动（如“谢谢打赏/顶一下/加油/早安/打卡”且无任何个股、板块、情绪观点），设 "is_noise": true。
-2. **严格锚定真实标的（严禁编造股票名）**：auction_anchors 和 stock_strategies 中出现的股票名称，必须来自博主发言正文、被引用粉丝提问、或附带的客观盘面梯队数据，绝不能凭空臆测！
-3. 如果是主帖或早盘计划：
-   - **auction_anchors**：必须提取博主点名（或当前周期最核心）的 3~6 只**次日 9:25 竞价情绪锚定标**，写清楚每只“怎么开算超预期”、“怎么开算不及预期”。
-   - **stock_strategies**：必须把博主在文中重点拆解的 3~6 只**具体可操作/需观察标的**逐一列出，写清楚各自的板块、梯队角色、怎么算超预期、具体买点计划（低吸价位/均线承接/弱转强打板及仓位）与放弃/兑现条件。
-4. 如果是短回复（例如回复粉丝问某一只股票）：
-   - 结合“被引用内容”定位具体股票，在 **stock_strategies** 中只针对被提及的具体股票给出执行策略；未涉及情绪锚时 **auction_anchors** 可返回空数组 []。
-5. "stance" 只能取："看多"、"看空"、"观望"、"纠偏"、"中性"。
-6. 必须严格输出合法 JSON，不要输出任何额外解释文字。
+2. **严格锚定真实标的（严禁编造股票名）**：review_actions、auction_anchors 和 stock_strategies 中出现的股票名称，必须来自博主发言正文、被引用粉丝提问、或附带的客观盘面梯队数据，绝不能凭空臆测！
+3. **时态与区块隔离铁律（复盘 vs 次日预案严禁混淆）**：
+   - **今日复盘操作（\`review_actions\`）**：只填**今天/盘中已经发生**的实盘交割、低吸、兑现、止损、持仓推演或卖飞/踏空反思；若博主今天空仓未动，可如实填一条 \`stock:"仓位/大局"\`, \`action:"空仓观望"\`。
+   - **次日操作预案（\`auction_anchors\` / \`stock_strategies\` / \`execution_playbook\`）**：只填**下一个交易日**待观察验证、准备出手或持仓待处理的目标。**严禁把今天已经清仓卖掉且明日无后续介入计划的复盘标的混进 \`stock_strategies\`**！若整条发言纯属复盘回顾、没有提出任何次日计划，\`stock_strategies\` 与 \`auction_anchors\` 请返回空数组 \`[]\`。
+4. 如果是主帖或早盘计划：
+   - **auction_anchors**：提取博主点名（或当前周期最核心）的 3~6 只**次日 9:25 竞价情绪锚定标**，写清楚每只“怎么开算超预期”、“怎么开算不及预期”。
+   - **stock_strategies**：把博主为次日筛选的 3~6 只**次日可操作或持仓待处理标的**逐一列出，写清楚各自的板块、梯队角色、怎么算超预期、具体买点计划（低吸价位/均线承接/弱转强打板及仓位）与放弃/兑现条件。
+5. 如果是短回复（例如回复粉丝问某一只股票）：
+   - 结合“被引用内容”定位具体股票，按时态分入 \`review_actions\` 或 \`stock_strategies\`；未涉及情绪锚时 **auction_anchors** 可返回空数组 []。
+6. "stance" 只能取："看多"、"看空"、"观望"、"纠偏"、"中性"。
+7. 必须严格输出合法 JSON，不要输出任何额外解释文字。
 
 JSON 格式：
 {
@@ -160,6 +174,14 @@ JSON 格式：
   "action_trigger": "最核心的入场/风控触发条件",
   "cycle_stage": "周期定位与当前锚定节点（如：退潮末期弱修复 · 证通电子首阴后 · 待破6进7）",
   "pattern_match": "命中的博主战法（如：绕异动分段趋势水下D吸 / 中位出清前控仓防强上强）",
+  "review_actions": [
+    {
+      "stock": "今日已操作的股票名或板块",
+      "action": "已执行动作（如：低吸买入 / 冲高兑现 / 止损清仓 / 持仓格局 / 盘中做T / 空仓观望）",
+      "detail": "具体买卖点位、盘中走势与操作理由回顾",
+      "lesson_or_status": "当前持仓状态或复盘反思（如：已清仓 / 留半仓待次日处理 / 纠错卖出）"
+    }
+  ],
   "sentiment_verification": "明天9:25-9:35情绪验证标准：看哪些指标/锚定标达到什么比例算修复可出手，什么信号出现必须空仓",
   "auction_anchors": [
     {
@@ -171,12 +193,12 @@ JSON 格式：
   ],
   "stock_strategies": [
     {
-      "stock": "具体股票名",
+      "stock": "次日可操作或持仓待处理股票名",
       "sector": "所属板块",
       "role": "梯队地位（如：绕异动趋势核心 / 3板换手身位 / 2进3节点票）",
-      "exceed_rule": "怎么算超预期（竞价表现/量能/分时承接标准）",
-      "buy_plan": "具体买法（如：水下-2%均线承接低吸1-2成 / 9:25超预期高开低吸 / 炸板回封打板）",
-      "abort_or_exit": "放弃/止损/兑现条件（如：低开不及预期放弃；盘中破均线或炸板不回封兑现）"
+      "exceed_rule": "次日怎么算超预期（竞价表现/量能/分时承接标准）",
+      "buy_plan": "次日具体买法或持仓处理（如：水下-2%均线承接低吸1-2成 / 9:25超预期高开低吸 / 炸板回封打板）",
+      "abort_or_exit": "次日放弃/止损/兑现条件（如：低开不及预期放弃；盘中破均线或炸板不回封兑现）"
     }
   ],
   "execution_playbook": {
@@ -237,11 +259,11 @@ export function buildDailyDigestMessages(params: {
 
   const system = `你是一名 A 股短线实战策略编辑。请结合博主战法体系与客观盘面数据，将他当天全部分散发言整理为一份可直接对照操盘的《次日早盘执行策略单》。${playbookPart}
 
-输出使用 Markdown，必须包含以下板块（拒绝空话，全部落实到具体股票与数字条件）：
-1. **当日周期定性与客观盘面校准**（对比博主判断与客观涨跌停/封板率/连板溢价/首阴节点）
-2. **次日 9:25 竞价锚定与情绪验证表**（列出 3~6 只关键锚定标、各自超预期/不及预期标准，以及情绪验证通过/否决阈值）
-3. **重点标的一对一执行策略**（逐只列出：板块与地位、怎么算超预期、具体买点与仓位、放弃/止损/兑现条件）
-4. **明日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）
+输出使用 Markdown，必须严格按【已发生复盘】与【次日操作预案】两大块拆开（拒绝空话，全部落实到具体股票与数字条件）：
+1. **🔄 今日复盘操作与周期校准**（汇总博主当天已做的买卖/止损/持仓处理、关键经验反思，并对照客观涨跌停/封板率/连板溢价/首阴节点校验判断）
+2. **🎯 次日早盘操作预案 — 9:25 竞价锚定与情绪验证表**（列出 3~6 只关键锚定标、各自超预期/不及预期标准，以及情绪验证通过/否决阈值）
+3. **🎯 次日早盘操作预案 — 重点标的一对一执行策略**（逐只列出次日拟操作/待处理标的：板块与地位、怎么算超预期、具体买点与仓位、放弃/止损/兑现条件）
+4. **🎯 次日早盘操作预案 — 明日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）
 5. **一致性评估与观点时间线**
 
 忠实于原始观点与客观数据，不编造未出现的信息，不给出投资收益承诺。`;
@@ -249,19 +271,23 @@ export function buildDailyDigestMessages(params: {
   const lines = params.viewpoints.map((v, idx) => {
     const stocks = v.mentionedStocks.length > 0 ? v.mentionedStocks.join("、") : "无";
     const sectors = v.sectors.length > 0 ? v.sectors.join("、") : "无";
+    const reviewText =
+      v.reviewActions.length > 0
+        ? `\n- 复盘操作：${v.reviewActions.map((r) => `${r.stock}[${r.action}:${r.detail} | ${r.lessonOrStatus}]`).join("；")}`
+        : "";
     const anchorsText =
       v.auctionAnchors.length > 0
         ? `\n- 竞价锚：${v.auctionAnchors.map((a) => `${a.stock}(超:${a.beatExpectation}/弱:${a.missExpectation})`).join("；")}`
         : "";
     const stratText =
       v.stockStrategies.length > 0
-        ? `\n- 标策略：${v.stockStrategies.map((s) => `${s.stock}[${s.exceedRule} -> ${s.buyPlan} | 止损:${s.abortOrExit}]`).join("；")}`
+        ? `\n- 次日标策略：${v.stockStrategies.map((s) => `${s.stock}[${s.exceedRule} -> ${s.buyPlan} | 止损:${s.abortOrExit}]`).join("；")}`
         : "";
     return `${idx + 1}. [${v.publishedAt || "时间未知"}] (${v.stance}) 标的:${stocks} | 板块:${sectors}
 - 周期/模式：${v.cycleStage || "-"} ｜ ${v.patternMatch || "-"}
 - 摘要：${v.summary}
 - 情绪验证：${v.sentimentVerification || "-"}
-- 条件：${v.actionTrigger || "无"}${anchorsText}${stratText}
+- 条件：${v.actionTrigger || "无"}${reviewText}${anchorsText}${stratText}
 - 原话：${v.rawContent.slice(0, 320)}`;
   });
 

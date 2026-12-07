@@ -66,6 +66,9 @@ describe("TrackerDB", () => {
         },
       ],
       executionPlaybook: { goPlan: "低吸核心", stopPlan: "空仓", forbidden: "不追强上强" },
+      reviewActions: [
+        { stock: "旧妖股", action: "止损清仓", detail: "竞价不及预期核按钮止损", lessonOrStatus: "已清仓" },
+      ],
       isNoise: false,
     });
     db.saveViewpoint({
@@ -104,6 +107,9 @@ describe("TrackerDB", () => {
     expect(updated?.auctionAnchors[0]?.stock).toBe("华胜天成");
     expect(updated?.stockStrategies[0]?.buyPlan).toBe("均线低吸2成");
     expect(updated?.executionPlaybook.forbidden).toBe("不追强上强");
+    expect(updated?.reviewActions).toEqual([
+      { stock: "旧妖股", action: "止损清仓", detail: "竞价不及预期核按钮止损", lessonOrStatus: "已清仓" },
+    ]);
     db.close();
   });
 
@@ -160,10 +166,12 @@ describe("TrackerDB", () => {
         patternMatch: "中位出清等待",
         decisionPrediction: "明日观察2进3",
         consistencyCheck: "一致",
+        reviewActions: [{ stock: "测试股", action: "减仓", detail: "兑现一半", lessonOrStatus: "留半仓" }],
         isNoise: false,
       });
       const stored = migrated.getViewpointByKey("post:p1");
       expect(stored?.cycleStage).toBe("退潮末期");
+      expect(stored?.reviewActions[0]?.action).toBe("减仓");
       migrated.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

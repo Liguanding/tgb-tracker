@@ -43,6 +43,14 @@ const samplePayload: NotificationPayload = {
       stopPlan: "核按钮则空仓",
       forbidden: "不追缩量一字",
     },
+    reviewActions: [
+      {
+        stock: "旧妖股",
+        action: "冲高兑现",
+        detail: "早盘拉升兑现半仓锁定利润",
+        lessonOrStatus: "留半仓观察",
+      },
+    ],
     rawContent: "前排换手充分，低吸为主。",
   },
 };
@@ -50,22 +58,46 @@ const samplePayload: NotificationPayload = {
 describe("Webhook notifiers", () => {
   test("includes concrete execution strategy sections in DingTalk, Feishu, and WeCom payloads", () => {
     const dt = buildDingTalkPayload(samplePayload) as { markdown: { text: string } };
+    expect(dt.markdown.text).toContain("今日复盘操作（已发生）");
+    expect(dt.markdown.text).toContain("旧妖股");
+    expect(dt.markdown.text).toContain("次日操作预案（明日待执行）");
     expect(dt.markdown.text).toContain("次日 9:25 竞价与情绪验证");
     expect(dt.markdown.text).toContain("常山北明");
-    expect(dt.markdown.text).toContain("具体标的操作策略");
+    expect(dt.markdown.text).toContain("次日具体标的操作预案");
     expect(dt.markdown.text).toContain("华胜天成");
-    expect(dt.markdown.text).toContain("执行纪律");
+    expect(dt.markdown.text).toContain("次日执行纪律");
     expect(dt.markdown.text).toContain("不追缩量一字");
 
     const fs = buildFeishuCardPayload(samplePayload) as {
       card: { elements: Array<{ content: string }> };
     };
+    expect(fs.card.elements[0].content).toContain("今日复盘操作（已发生）");
+    expect(fs.card.elements[0].content).toContain("次日操作预案（明日待执行）");
     expect(fs.card.elements[0].content).toContain("华胜天成");
     expect(fs.card.elements[0].content).toContain("次日 9:25 竞价与情绪验证");
 
     const wc = buildWeComPayload(samplePayload) as { markdown: { content: string } };
+    expect(wc.markdown.content).toContain("今日复盘操作（已发生）");
+    expect(wc.markdown.content).toContain("次日操作预案（明日待执行）");
     expect(wc.markdown.content).toContain("华胜天成");
-    expect(wc.markdown.content).toContain("执行纪律");
+    expect(wc.markdown.content).toContain("次日执行纪律");
+  });
+
+  test("renders recap-only card distinctly when there is no next-day plan", () => {
+    const recapOnlyPayload: NotificationPayload = {
+      type: "viewpoint",
+      viewpoint: {
+        ...samplePayload.viewpoint,
+        sentimentVerification: "",
+        auctionAnchors: [],
+        stockStrategies: [],
+        executionPlaybook: { goPlan: "", stopPlan: "", forbidden: "" },
+        decisionPrediction: "",
+      },
+    };
+    const dt = buildDingTalkPayload(recapOnlyPayload) as { markdown: { text: string } };
+    expect(dt.markdown.text).toContain("今日复盘操作（已发生）");
+    expect(dt.markdown.text).toContain("本条仅涉及今日复盘回顾，暂未新增次日执行标的");
   });
 
   test("renders compact delta flash alert without full 9:25 anchor table", () => {
@@ -78,6 +110,8 @@ describe("Webhook notifiers", () => {
     };
     const dt = buildDingTalkPayload(deltaPayload) as { markdown: { title: string; text: string } };
     expect(dt.markdown.title).toContain("答疑快讯");
+    expect(dt.markdown.text).toContain("今日复盘操作（已发生）");
+    expect(dt.markdown.text).toContain("次日操作预案（明日待执行）");
     expect(dt.markdown.text).not.toContain("次日 9:25 竞价与情绪验证");
     expect(dt.markdown.text).toContain("华胜天成");
 
@@ -85,10 +119,14 @@ describe("Webhook notifiers", () => {
       card: { header: { title: { content: string } }; elements: Array<{ content: string }> };
     };
     expect(fs.card.header.title.content).toContain("答疑快讯");
+    expect(fs.card.elements[0].content).toContain("今日复盘操作（已发生）");
+    expect(fs.card.elements[0].content).toContain("次日操作预案（明日待执行）");
     expect(fs.card.elements[0].content).not.toContain("次日 9:25 竞价与情绪验证");
 
     const wc = buildWeComPayload(deltaPayload) as { markdown: { content: string } };
     expect(wc.markdown.content).toContain("答疑快讯");
+    expect(wc.markdown.content).toContain("今日复盘操作（已发生）");
+    expect(wc.markdown.content).toContain("次日操作预案（明日待执行）");
     expect(wc.markdown.content).not.toContain("9:25 竞价与情绪验证");
   });
   test("computes Feishu HMAC signature and red header for 看多", () => {

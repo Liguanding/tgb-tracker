@@ -27,20 +27,39 @@ function formatDingTalkViewpoint(vp: ViewpointNotification): { title: string; te
 
   if (vp.signalLevel === "delta") {
     const title = `【答疑快讯 · ${vp.stance}】${vp.bloggerName} · ${vp.mentionedStocks[0] || "单票观点"}`;
-    const stratLines = (vp.stockStrategies || []).map((s) => {
-      const action = [s.buyPlan, s.abortOrExit].filter(Boolean).join(" ｜ 风控: ");
-      return `- **${s.stock}**${s.exceedRule ? `（超预期=${s.exceedRule}）` : ""}：${action || vp.actionTrigger || "-"}`;
-    });
-    const fallbackAction =
-      stratLines.length > 0
-        ? stratLines
-        : [`- **买点/风控：** ${vp.actionTrigger || vp.logic || "见原话"}`];
+    const reviews = vp.reviewActions || [];
+    const strats = vp.stockStrategies || [];
+    const blockLines: string[] = [];
+
+    if (reviews.length > 0) {
+      blockLines.push(`- **🔄 今日复盘操作（已发生）：**`);
+      for (const r of reviews) {
+        blockLines.push(
+          `  - **${r.stock}**【${r.action || "复盘"}】：${r.detail || "-"}${r.lessonOrStatus ? `（${r.lessonOrStatus}）` : ""}`,
+        );
+      }
+    }
+
+    if (strats.length > 0) {
+      blockLines.push(`- **🎯 次日操作预案（明日待执行）：**`);
+      for (const s of strats) {
+        const action = [s.buyPlan, s.abortOrExit].filter(Boolean).join(" ｜ 风控: ");
+        blockLines.push(
+          `  - **${s.stock}**${s.exceedRule ? `（超预期=${s.exceedRule}）` : ""}：${action || vp.actionTrigger || "-"}`,
+        );
+      }
+    }
+
+    if (blockLines.length === 0) {
+      blockLines.push(`- **🎯 次日买点/风控：** ${vp.actionTrigger || vp.logic || "见原话"}`);
+    }
+
     const excerpt = vp.rawContent.trim().slice(0, 180).replace(/\n+/g, "\n> ");
     const lines = [
       `### ${title}`,
       `- **操盘结论：** ${vp.summary}`,
       `- **标的 / 板块：** ${stocks} ｜ ${sectors}`,
-      ...fallbackAction,
+      ...blockLines,
       ...(vp.consistencyCheck ? [`- **一致性：** ${vp.consistencyCheck}`] : []),
       `- **来源：** 《${vp.topicTitle}》 (${vp.publishedAt || "刚刚"})`,
       "",
@@ -60,50 +79,78 @@ function formatDingTalkViewpoint(vp: ViewpointNotification): { title: string; te
     `- **主线 / 标的：** ${sectors} ｜ ${stocks}`,
   ];
 
-  // 一、次日 9:25 竞价与情绪验证
-  const anchors = vp.auctionAnchors || [];
-  if (vp.sentimentVerification || anchors.length > 0) {
-    sections.push("", `#### 一、次日 9:25 竞价与情绪验证`);
-    if (vp.sentimentVerification) {
-      sections.push(`- **情绪校验：** ${vp.sentimentVerification}`);
-    }
-    for (const a of anchors) {
-      const roleTag = a.role ? `（${a.role}）` : "";
+  // 一、今日复盘操作（已发生）
+  const reviews = vp.reviewActions || [];
+  if (reviews.length > 0) {
+    sections.push("", `#### 🔄 今日复盘操作（已发生）`);
+    reviews.forEach((r, idx) => {
       sections.push(
-        `- **${a.stock}**${roleTag}：超预期=${a.beatExpectation || "-"} ｜ 不及预期=${a.missExpectation || "-"}`,
-      );
-    }
-  }
-
-  // 二、具体标的操作策略
-  const strategies = vp.stockStrategies || [];
-  if (strategies.length > 0) {
-    sections.push("", `#### 二、具体标的操作策略`);
-    strategies.forEach((s, idx) => {
-      const meta = [s.sector, s.role].filter(Boolean).join(" · ");
-      sections.push(
-        `${idx + 1}. **${s.stock}**${meta ? `（${meta}）` : ""}`,
-        `   - 算超预期：${s.exceedRule || "-"}`,
-        `   - 买点计划：${s.buyPlan || "-"}`,
-        `   - 放弃/风控：${s.abortOrExit || "-"}`,
+        `${idx + 1}. **${r.stock}**【${r.action || "复盘"}】：${r.detail || "-"}${r.lessonOrStatus ? ` ｜ 状态/反思：${r.lessonOrStatus}` : ""}`,
       );
     });
-  } else if (vp.logic || vp.actionTrigger) {
-    sections.push(
-      `- **核心逻辑：** ${vp.logic || "见原话"}`,
-      ...(vp.actionTrigger ? [`- **触发条件：** ${vp.actionTrigger}`] : []),
-    );
   }
 
-  // 三、执行纪律
+  // 二、次日操作预案（明日待执行）
+  const anchors = vp.auctionAnchors || [];
+  const strategies = vp.stockStrategies || [];
   const pb = vp.executionPlaybook;
-  if (pb && (pb.goPlan || pb.stopPlan || pb.forbidden)) {
-    sections.push("", `#### 三、执行纪律`);
-    if (pb.goPlan) sections.push(`- **可出手(A)：** ${pb.goPlan}`);
-    if (pb.stopPlan) sections.push(`- **须防守(B)：** ${pb.stopPlan}`);
-    if (pb.forbidden) sections.push(`- **今日禁区：** ${pb.forbidden}`);
-  } else if (vp.decisionPrediction) {
-    sections.push(`- **次日预案：** ${vp.decisionPrediction}`);
+  const hasPlaybook = Boolean(pb && (pb.goPlan || pb.stopPlan || pb.forbidden));
+  const hasNextDayPlan = Boolean(
+    vp.sentimentVerification || anchors.length > 0 || strategies.length > 0 || hasPlaybook || vp.decisionPrediction,
+  );
+
+  if (hasNextDayPlan) {
+    sections.push("", `#### 🎯 次日操作预案（明日待执行）`);
+
+    if (vp.sentimentVerification || anchors.length > 0) {
+      sections.push(`**1) 次日 9:25 竞价与情绪验证**`);
+      if (vp.sentimentVerification) {
+        sections.push(`- **情绪校验：** ${vp.sentimentVerification}`);
+      }
+      for (const a of anchors) {
+        const roleTag = a.role ? `（${a.role}）` : "";
+        sections.push(
+          `- **${a.stock}**${roleTag}：超预期=${a.beatExpectation || "-"} ｜ 不及预期=${a.missExpectation || "-"}`,
+        );
+      }
+    }
+
+    if (strategies.length > 0) {
+      sections.push("", `**2) 次日具体标的操作预案**`);
+      strategies.forEach((s, idx) => {
+        const meta = [s.sector, s.role].filter(Boolean).join(" · ");
+        sections.push(
+          `${idx + 1}. **${s.stock}**${meta ? `（${meta}）` : ""}`,
+          `   - 算超预期：${s.exceedRule || "-"}`,
+          `   - 买点计划：${s.buyPlan || "-"}`,
+          `   - 放弃/风控：${s.abortOrExit || "-"}`,
+        );
+      });
+    } else if (vp.logic || vp.actionTrigger) {
+      sections.push(
+        `- **核心逻辑：** ${vp.logic || "见原话"}`,
+        ...(vp.actionTrigger ? [`- **触发条件：** ${vp.actionTrigger}`] : []),
+      );
+    }
+
+    if (hasPlaybook && pb) {
+      sections.push("", `**3) 次日执行纪律**`);
+      if (pb.goPlan) sections.push(`- **可出手(A)：** ${pb.goPlan}`);
+      if (pb.stopPlan) sections.push(`- **须防守(B)：** ${pb.stopPlan}`);
+      if (pb.forbidden) sections.push(`- **今日禁区：** ${pb.forbidden}`);
+    } else if (vp.decisionPrediction) {
+      sections.push(`- **次日预案：** ${vp.decisionPrediction}`);
+    }
+  } else {
+    if (reviews.length > 0) {
+      sections.push("", `- **🎯 次日操作预案：** 本条仅涉及今日复盘回顾，暂未新增次日执行标的。`);
+    }
+    if (vp.logic || vp.actionTrigger) {
+      sections.push(
+        `- **核心逻辑：** ${vp.logic || "见原话"}`,
+        ...(vp.actionTrigger ? [`- **触发条件：** ${vp.actionTrigger}`] : []),
+      );
+    }
   }
 
   if (vp.consistencyCheck) {

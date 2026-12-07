@@ -703,6 +703,14 @@ function createCli(): Command {
             stopPlan: "核心阵眼核按钮低开则管住手空仓",
             forbidden: "严禁追高缩量一字强上强标的",
           },
+          reviewActions: [
+            {
+              stock: "旧周期高位股",
+              action: "冲高兑现",
+              detail: "早盘分歧冲高时主动减仓锁定利润，回避尾盘回落",
+              lessonOrStatus: "已清仓，不恋战",
+            },
+          ],
           rawContent: "前排分歧承接挺好，下午看均线承接，破了就兑现。",
         },
       });

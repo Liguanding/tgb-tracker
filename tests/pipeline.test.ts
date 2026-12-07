@@ -240,7 +240,8 @@ describe("runOnce pipeline", () => {
     expect(existsSync(mdPath)).toBe(true);
     const mdContent = readFileSync(mdPath, "utf8");
     expect(mdContent).toContain("AI应用走强但不追高");
-    expect(mdContent).toContain("具体标的操作策略");
+    expect(mdContent).toContain("次日操作预案（明日待执行）");
+    expect(mdContent).toContain("次日具体标的操作预案");
     expect(mdContent).toContain("测试股");
     expect(mdContent).not.toContain("谢谢支持");
 

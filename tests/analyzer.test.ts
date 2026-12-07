@@ -12,6 +12,7 @@ import {
   callSingleLlmWithUsage,
   createLlmClient,
 } from "../src/ai/client.ts";
+import { buildDeltaMessages, buildViewpointMessages } from "../src/ai/prompts.ts";
 import type { CollectedItem } from "../src/collector/tgb.ts";
 
 const sampleItem: CollectedItem = {
@@ -321,6 +322,7 @@ describe("LLM endpoints and parsing", () => {
             auctionAnchors: [],
             stockStrategies: [],
             executionPlaybook: { goPlan: "", stopPlan: "", forbidden: "" },
+            reviewActions: [],
             isNoise: false,
             signalLevel: "major",
             pushedAt: null,
@@ -392,6 +394,56 @@ describe("LLM endpoints and parsing", () => {
     expect(seenTask).toBe("gate");
     expect(replyGate.level).toBe("repeat");
     expect(replyGate.reason).toBe("仅重复价不到不买原则");
+  });
+
+  test("parses review_actions separately from next-day stock_strategies and enforces prompt separation", () => {
+    const vpMsgs = buildViewpointMessages(sampleItem);
+    expect(vpMsgs[0].content).toContain("review_actions");
+    expect(vpMsgs[0].content).toContain("时态与区块隔离铁律");
+
+    const deltaMsgs = buildDeltaMessages(sampleItem);
+    expect(deltaMsgs[0].content).toContain("review_actions");
+    expect(deltaMsgs[0].content).toContain("时态严格区分");
+
+    const parsed = parseAnalysisResponse(
+      JSON.stringify({
+        is_noise: false,
+        summary: "今日兑现高位股并规划次日低吸核心",
+        mentioned_stocks: ["旧龙头", "新核心"],
+        sectors: ["算力"],
+        stance: "看多",
+        logic: "高低切换",
+        action_trigger: "次日竞价承接",
+        review_actions: [
+          {
+            stock: "旧龙头",
+            action: "冲高兑现",
+            detail: "早盘涨停开盘分歧时全出",
+            lesson_or_status: "已清仓",
+          },
+        ],
+        stock_strategies: [
+          {
+            stock: "新核心",
+            sector: "算力",
+            role: "趋势中军",
+            exceed_rule: "竞价平开高走",
+            buy_plan: "水下均线低吸",
+            abort_or_exit: "破均线止损",
+          },
+        ],
+      }),
+      "major",
+    );
+    expect(parsed.reviewActions).toEqual([
+      {
+        stock: "旧龙头",
+        action: "冲高兑现",
+        detail: "早盘涨停开盘分歧时全出",
+        lessonOrStatus: "已清仓",
+      },
+    ]);
+    expect(parsed.stockStrategies[0]?.stock).toBe("新核心");
   });
 
   test("extracts token usage across OpenAI, OpenAI Responses, and Anthropic", async () => {

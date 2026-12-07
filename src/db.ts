@@ -34,6 +34,13 @@ export interface ExecutionPlaybook {
   forbidden: string;
 }
 
+export interface ReviewAction {
+  stock: string;
+  action: string;
+  detail: string;
+  lessonOrStatus: string;
+}
+
 export interface SaveViewpointInput {
   itemKey: string;
   bloggerId: string;
@@ -59,6 +66,7 @@ export interface SaveViewpointInput {
   auctionAnchors?: AuctionAnchor[];
   stockStrategies?: StockStrategy[];
   executionPlaybook?: ExecutionPlaybook;
+  reviewActions?: ReviewAction[];
   signalLevel?: SignalLevel;
   isNoise: boolean;
 }
@@ -89,6 +97,7 @@ export interface StoredViewpoint {
   auctionAnchors: AuctionAnchor[];
   stockStrategies: StockStrategy[];
   executionPlaybook: ExecutionPlaybook;
+  reviewActions: ReviewAction[];
   signalLevel: SignalLevel;
   isNoise: boolean;
   pushedAt: string | null;
@@ -148,6 +157,7 @@ interface RawViewpointRow {
   auction_anchors?: string;
   stock_strategies?: string;
   execution_playbook?: string;
+  review_actions?: string;
   signal_level?: string;
   is_noise: number;
   pushed_at: string | null;
@@ -214,6 +224,7 @@ function mapRow(row: RawViewpointRow): StoredViewpoint {
     auctionAnchors: safeJsonTypedArray<AuctionAnchor>(row.auction_anchors),
     stockStrategies: safeJsonTypedArray<StockStrategy>(row.stock_strategies),
     executionPlaybook: safeExecutionPlaybook(row.execution_playbook),
+    reviewActions: safeJsonTypedArray<ReviewAction>(row.review_actions),
     signalLevel: (row.signal_level as SignalLevel) || (row.is_noise === 1 ? "noise" : "major"),
     isNoise: row.is_noise === 1,
     pushedAt: row.pushed_at,
@@ -288,6 +299,7 @@ export class TrackerDB {
         auction_anchors TEXT NOT NULL DEFAULT '[]',
         stock_strategies TEXT NOT NULL DEFAULT '[]',
         execution_playbook TEXT NOT NULL DEFAULT '{}',
+        review_actions TEXT NOT NULL DEFAULT '[]',
         signal_level TEXT NOT NULL DEFAULT 'major',
         is_noise INTEGER NOT NULL DEFAULT 0,
         pushed_at TEXT,
@@ -330,6 +342,7 @@ export class TrackerDB {
       ["auction_anchors", "TEXT NOT NULL DEFAULT '[]'"],
       ["stock_strategies", "TEXT NOT NULL DEFAULT '[]'"],
       ["execution_playbook", "TEXT NOT NULL DEFAULT '{}'"],
+      ["review_actions", "TEXT NOT NULL DEFAULT '[]'"],
       ["signal_level", "TEXT NOT NULL DEFAULT 'major'"],
     ];
     for (const [col, def] of migrations) {
@@ -493,8 +506,8 @@ export class TrackerDB {
            published_at, raw_content, context_text, summary, mentioned_stocks, sectors,
            stance, logic, action_trigger, cycle_stage, pattern_match,
            decision_prediction, consistency_check, sentiment_verification,
-           auction_anchors, stock_strategies, execution_playbook, signal_level, is_noise, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+           auction_anchors, stock_strategies, execution_playbook, review_actions, signal_level, is_noise, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
          ON CONFLICT(item_key) DO UPDATE SET
            blogger_name = excluded.blogger_name,
            topic_title = excluded.topic_title,
@@ -515,6 +528,7 @@ export class TrackerDB {
            auction_anchors = excluded.auction_anchors,
            stock_strategies = excluded.stock_strategies,
            execution_playbook = excluded.execution_playbook,
+           review_actions = excluded.review_actions,
            signal_level = excluded.signal_level,
            is_noise = excluded.is_noise`,
       )
@@ -543,6 +557,7 @@ export class TrackerDB {
         JSON.stringify(input.auctionAnchors || []),
         JSON.stringify(input.stockStrategies || []),
         JSON.stringify(input.executionPlaybook || { goPlan: "", stopPlan: "", forbidden: "" }),
+        JSON.stringify(input.reviewActions || []),
         input.signalLevel || (input.isNoise ? "noise" : "major"),
         input.isNoise ? 1 : 0,
         now,

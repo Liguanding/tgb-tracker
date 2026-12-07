@@ -3,6 +3,7 @@ import type { SignalLevel } from "../config.ts";
 import type {
   AuctionAnchor,
   ExecutionPlaybook,
+  ReviewAction,
   StockStrategy,
   StoredViewpoint,
   ViewpointStance,
@@ -32,6 +33,7 @@ export interface AnalyzedViewpoint {
   auctionAnchors: AuctionAnchor[];
   stockStrategies: StockStrategy[];
   executionPlaybook: ExecutionPlaybook;
+  reviewActions: ReviewAction[];
 }
 
 export interface GateResult {
@@ -142,6 +144,27 @@ function parseExecutionPlaybook(val: unknown): ExecutionPlaybook {
   };
 }
 
+function parseReviewActions(val: unknown): ReviewAction[] {
+  if (!Array.isArray(val)) return [];
+  const list: ReviewAction[] = [];
+  for (const item of val) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const stock = String(o.stock || "").trim();
+    const action = String(o.action || "").trim();
+    const detail = String(o.detail || "").trim();
+    const lessonOrStatus = String(o.lesson_or_status ?? o.lessonOrStatus ?? "").trim();
+    if (!stock && !action && !detail) continue;
+    list.push({
+      stock: stock || "仓位/板块",
+      action,
+      detail,
+      lessonOrStatus,
+    });
+  }
+  return list;
+}
+
 export function parseGateResponse(raw: string): GateResult {
   const obj = extractJsonObject(raw);
   const rawLevel = String(obj.level || "").trim().toLowerCase() as SignalLevel;
@@ -217,6 +240,7 @@ export function parseAnalysisResponse(raw: string, level: SignalLevel = "major")
     auctionAnchors: parseAuctionAnchors(obj.auction_anchors ?? obj.auctionAnchors),
     stockStrategies: parseStockStrategies(obj.stock_strategies ?? obj.stockStrategies),
     executionPlaybook: parseExecutionPlaybook(obj.execution_playbook ?? obj.executionPlaybook),
+    reviewActions: parseReviewActions(obj.review_actions ?? obj.reviewActions),
   };
 }
 
@@ -258,6 +282,7 @@ export function mockAnalyzeItem(item: CollectedItem, level: "major" | "delta" = 
       isNoise || level === "delta"
         ? { goPlan: "", stopPlan: "", forbidden: "" }
         : { goPlan: "情绪验证通过后轻仓跟随核心", stopPlan: "竞价负反馈则空仓", forbidden: "不追缩量强上强" },
+    reviewActions: [],
   };
 }
 

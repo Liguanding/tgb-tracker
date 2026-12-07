@@ -403,6 +403,7 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
         auctionAnchors: analysis.auctionAnchors,
         stockStrategies: analysis.stockStrategies,
         executionPlaybook: analysis.executionPlaybook,
+        reviewActions: analysis.reviewActions,
         signalLevel: analysis.signalLevel,
         isNoise: analysis.isNoise,
       });
@@ -456,6 +457,7 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
             auctionAnchors: analysis.auctionAnchors,
             stockStrategies: analysis.stockStrategies,
             executionPlaybook: analysis.executionPlaybook,
+            reviewActions: analysis.reviewActions,
             rawContent: item.content,
           },
         });

@@ -63,43 +63,73 @@ export function appendViewpointMarkdown(
     `- **主线 / 标的**：${sectors} ｜ ${stocks}`,
   ];
 
-  if (analysis.sentimentVerification || analysis.auctionAnchors.length > 0) {
-    lines.push("", `### 一、次日 9:25 竞价与情绪验证`);
-    if (analysis.sentimentVerification) {
-      lines.push(`- **情绪校验**：${analysis.sentimentVerification}`);
-    }
-    for (const a of analysis.auctionAnchors) {
-      const roleTag = a.role ? `（${a.role}）` : "";
+  if (analysis.reviewActions.length > 0) {
+    lines.push("", `### 🔄 今日复盘操作（已发生）`);
+    analysis.reviewActions.forEach((r, idx) => {
       lines.push(
-        `- **${a.stock}**${roleTag}：超预期=${a.beatExpectation || "-"} ｜ 不及预期=${a.missExpectation || "-"}`,
-      );
-    }
-  }
-
-  if (analysis.stockStrategies.length > 0) {
-    lines.push("", `### 二、具体标的操作策略`);
-    analysis.stockStrategies.forEach((s, idx) => {
-      const meta = [s.sector, s.role].filter(Boolean).join(" · ");
-      lines.push(
-        `${idx + 1}. **${s.stock}**${meta ? `（${meta}）` : ""}`,
-        `   - 算超预期：${s.exceedRule || "-"}`,
-        `   - 买点计划：${s.buyPlan || "-"}`,
-        `   - 放弃/风控：${s.abortOrExit || "-"}`,
+        `${idx + 1}. **${r.stock}**【${r.action || "复盘"}】：${r.detail || "-"}${r.lessonOrStatus ? ` ｜ 状态/反思：${r.lessonOrStatus}` : ""}`,
       );
     });
-  } else {
-    lines.push(`- **核心逻辑**：${analysis.logic || "见原文"}`);
-    if (analysis.actionTrigger) lines.push(`- **触发条件**：${analysis.actionTrigger}`);
   }
 
   const pb = analysis.executionPlaybook;
-  if (pb.goPlan || pb.stopPlan || pb.forbidden) {
-    lines.push("", `### 三、执行纪律`);
-    if (pb.goPlan) lines.push(`- **可出手(A)**：${pb.goPlan}`);
-    if (pb.stopPlan) lines.push(`- **须防守(B)**：${pb.stopPlan}`);
-    if (pb.forbidden) lines.push(`- **今日禁区**：${pb.forbidden}`);
-  } else if (analysis.decisionPrediction) {
-    lines.push(`- **次日预案**：${analysis.decisionPrediction}`);
+  const hasPlaybook = Boolean(pb.goPlan || pb.stopPlan || pb.forbidden);
+  const hasNextDayPlan = Boolean(
+    analysis.sentimentVerification ||
+      analysis.auctionAnchors.length > 0 ||
+      analysis.stockStrategies.length > 0 ||
+      hasPlaybook ||
+      analysis.decisionPrediction,
+  );
+
+  if (hasNextDayPlan) {
+    lines.push("", `### 🎯 次日操作预案（明日待执行）`);
+
+    if (analysis.sentimentVerification || analysis.auctionAnchors.length > 0) {
+      lines.push(`#### 1) 次日 9:25 竞价与情绪验证`);
+      if (analysis.sentimentVerification) {
+        lines.push(`- **情绪校验**：${analysis.sentimentVerification}`);
+      }
+      for (const a of analysis.auctionAnchors) {
+        const roleTag = a.role ? `（${a.role}）` : "";
+        lines.push(
+          `- **${a.stock}**${roleTag}：超预期=${a.beatExpectation || "-"} ｜ 不及预期=${a.missExpectation || "-"}`,
+        );
+      }
+    }
+
+    if (analysis.stockStrategies.length > 0) {
+      lines.push("", `#### 2) 次日具体标的操作预案`);
+      analysis.stockStrategies.forEach((s, idx) => {
+        const meta = [s.sector, s.role].filter(Boolean).join(" · ");
+        lines.push(
+          `${idx + 1}. **${s.stock}**${meta ? `（${meta}）` : ""}`,
+          `   - 算超预期：${s.exceedRule || "-"}`,
+          `   - 买点计划：${s.buyPlan || "-"}`,
+          `   - 放弃/风控：${s.abortOrExit || "-"}`,
+        );
+      });
+    } else if (analysis.logic || analysis.actionTrigger) {
+      lines.push(`- **核心逻辑**：${analysis.logic || "见原文"}`);
+      if (analysis.actionTrigger) lines.push(`- **触发条件**：${analysis.actionTrigger}`);
+    }
+
+    if (hasPlaybook) {
+      lines.push("", `#### 3) 次日执行纪律`);
+      if (pb.goPlan) lines.push(`- **可出手(A)**：${pb.goPlan}`);
+      if (pb.stopPlan) lines.push(`- **须防守(B)**：${pb.stopPlan}`);
+      if (pb.forbidden) lines.push(`- **今日禁区**：${pb.forbidden}`);
+    } else if (analysis.decisionPrediction) {
+      lines.push(`- **次日预案**：${analysis.decisionPrediction}`);
+    }
+  } else {
+    if (analysis.reviewActions.length > 0) {
+      lines.push("", `- **🎯 次日操作预案**：本条仅涉及今日复盘回顾，暂未新增次日执行标的。`);
+    }
+    if (analysis.logic || analysis.actionTrigger) {
+      lines.push(`- **核心逻辑**：${analysis.logic || "见原文"}`);
+      if (analysis.actionTrigger) lines.push(`- **触发条件**：${analysis.actionTrigger}`);
+    }
   }
 
   if (analysis.consistencyCheck) {

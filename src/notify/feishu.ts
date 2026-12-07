@@ -43,18 +43,37 @@ function formatFeishuViewpoint(vp: ViewpointNotification): string {
   const sectors = vp.sectors.length > 0 ? vp.sectors.join("、") : "未明确";
 
   if (vp.signalLevel === "delta") {
-    const stratLines = (vp.stockStrategies || []).map((s) => {
-      const action = [s.buyPlan, s.abortOrExit].filter(Boolean).map(escapeLarkMd).join(" ｜ 风控: ");
-      return `• **${escapeLarkMd(s.stock)}**${s.exceedRule ? `（超预期=${escapeLarkMd(s.exceedRule)}）` : ""}：${action || escapeLarkMd(vp.actionTrigger || "-")}`;
-    });
-    const fallback =
-      stratLines.length > 0
-        ? stratLines
-        : [`**买点/风控：**${escapeLarkMd(vp.actionTrigger || vp.logic || "见原话")}`];
+    const reviews = vp.reviewActions || [];
+    const strats = vp.stockStrategies || [];
+    const blockLines: string[] = [];
+
+    if (reviews.length > 0) {
+      blockLines.push("**🔄 今日复盘操作（已发生）：**");
+      for (const r of reviews) {
+        blockLines.push(
+          `• **${escapeLarkMd(r.stock)}**【${escapeLarkMd(r.action || "复盘")}】：${escapeLarkMd(r.detail || "-")}${r.lessonOrStatus ? `（${escapeLarkMd(r.lessonOrStatus)}）` : ""}`,
+        );
+      }
+    }
+
+    if (strats.length > 0) {
+      blockLines.push("**🎯 次日操作预案（明日待执行）：**");
+      for (const s of strats) {
+        const action = [s.buyPlan, s.abortOrExit].filter(Boolean).map(escapeLarkMd).join(" ｜ 风控: ");
+        blockLines.push(
+          `• **${escapeLarkMd(s.stock)}**${s.exceedRule ? `（超预期=${escapeLarkMd(s.exceedRule)}）` : ""}：${action || escapeLarkMd(vp.actionTrigger || "-")}`,
+        );
+      }
+    }
+
+    if (blockLines.length === 0) {
+      blockLines.push(`**🎯 次日买点/风控：**${escapeLarkMd(vp.actionTrigger || vp.logic || "见原话")}`);
+    }
+
     return [
       `**操盘结论：**${escapeLarkMd(vp.summary)}`,
       `**标的 / 板块：**${escapeLarkMd(stocks)} ｜ ${escapeLarkMd(sectors)}`,
-      ...fallback,
+      ...blockLines,
       ...(vp.consistencyCheck ? [`**一致性：**${escapeLarkMd(vp.consistencyCheck)}`] : []),
       `**来源：**《${escapeLarkMd(vp.topicTitle)}》 (${vp.publishedAt || "刚刚"})`,
       "---",
@@ -69,45 +88,72 @@ function formatFeishuViewpoint(vp: ViewpointNotification): string {
     `**主线 / 标的：**${escapeLarkMd(sectors)} ｜ ${escapeLarkMd(stocks)}`,
   ];
 
-  const anchors = vp.auctionAnchors || [];
-  if (vp.sentimentVerification || anchors.length > 0) {
-    lines.push("", "**一、次日 9:25 竞价与情绪验证**");
-    if (vp.sentimentVerification) {
-      lines.push(`• 情绪校验：${escapeLarkMd(vp.sentimentVerification)}`);
-    }
-    for (const a of anchors) {
-      const roleTag = a.role ? `（${escapeLarkMd(a.role)}）` : "";
+  const reviews = vp.reviewActions || [];
+  if (reviews.length > 0) {
+    lines.push("", "**🔄 今日复盘操作（已发生）**");
+    reviews.forEach((r, idx) => {
       lines.push(
-        `• **${escapeLarkMd(a.stock)}**${roleTag}：超预期=${escapeLarkMd(a.beatExpectation || "-")} ｜ 不及预期=${escapeLarkMd(a.missExpectation || "-")}`,
-      );
-    }
-  }
-
-  const strategies = vp.stockStrategies || [];
-  if (strategies.length > 0) {
-    lines.push("", "**二、具体标的操作策略**");
-    strategies.forEach((s, idx) => {
-      const meta = [s.sector, s.role].filter(Boolean).map(escapeLarkMd).join(" · ");
-      lines.push(
-        `${idx + 1}. **${escapeLarkMd(s.stock)}**${meta ? `（${meta}）` : ""}`,
-        `   - 算超预期：${escapeLarkMd(s.exceedRule || "-")}`,
-        `   - 买点计划：${escapeLarkMd(s.buyPlan || "-")}`,
-        `   - 放弃/风控：${escapeLarkMd(s.abortOrExit || "-")}`,
+        `${idx + 1}. **${escapeLarkMd(r.stock)}**【${escapeLarkMd(r.action || "复盘")}】：${escapeLarkMd(r.detail || "-")}${r.lessonOrStatus ? ` ｜ 状态/反思：${escapeLarkMd(r.lessonOrStatus)}` : ""}`,
       );
     });
-  } else if (vp.logic || vp.actionTrigger) {
-    lines.push(`**核心逻辑：**${escapeLarkMd(vp.logic || "见原话")}`);
-    if (vp.actionTrigger) lines.push(`**触发条件：**${escapeLarkMd(vp.actionTrigger)}`);
   }
 
+  const anchors = vp.auctionAnchors || [];
+  const strategies = vp.stockStrategies || [];
   const pb = vp.executionPlaybook;
-  if (pb && (pb.goPlan || pb.stopPlan || pb.forbidden)) {
-    lines.push("", "**三、执行纪律**");
-    if (pb.goPlan) lines.push(`• 可出手(A)：${escapeLarkMd(pb.goPlan)}`);
-    if (pb.stopPlan) lines.push(`• 须防守(B)：${escapeLarkMd(pb.stopPlan)}`);
-    if (pb.forbidden) lines.push(`• 今日禁区：${escapeLarkMd(pb.forbidden)}`);
-  } else if (vp.decisionPrediction) {
-    lines.push(`**次日预案：**${escapeLarkMd(vp.decisionPrediction)}`);
+  const hasPlaybook = Boolean(pb && (pb.goPlan || pb.stopPlan || pb.forbidden));
+  const hasNextDayPlan = Boolean(
+    vp.sentimentVerification || anchors.length > 0 || strategies.length > 0 || hasPlaybook || vp.decisionPrediction,
+  );
+
+  if (hasNextDayPlan) {
+    lines.push("", "**🎯 次日操作预案（明日待执行）**");
+
+    if (vp.sentimentVerification || anchors.length > 0) {
+      lines.push("**1) 次日 9:25 竞价与情绪验证**");
+      if (vp.sentimentVerification) {
+        lines.push(`• 情绪校验：${escapeLarkMd(vp.sentimentVerification)}`);
+      }
+      for (const a of anchors) {
+        const roleTag = a.role ? `（${escapeLarkMd(a.role)}）` : "";
+        lines.push(
+          `• **${escapeLarkMd(a.stock)}**${roleTag}：超预期=${escapeLarkMd(a.beatExpectation || "-")} ｜ 不及预期=${escapeLarkMd(a.missExpectation || "-")}`,
+        );
+      }
+    }
+
+    if (strategies.length > 0) {
+      lines.push("", "**2) 次日具体标的操作预案**");
+      strategies.forEach((s, idx) => {
+        const meta = [s.sector, s.role].filter(Boolean).map(escapeLarkMd).join(" · ");
+        lines.push(
+          `${idx + 1}. **${escapeLarkMd(s.stock)}**${meta ? `（${meta}）` : ""}`,
+          `   - 算超预期：${escapeLarkMd(s.exceedRule || "-")}`,
+          `   - 买点计划：${escapeLarkMd(s.buyPlan || "-")}`,
+          `   - 放弃/风控：${escapeLarkMd(s.abortOrExit || "-")}`,
+        );
+      });
+    } else if (vp.logic || vp.actionTrigger) {
+      lines.push(`**核心逻辑：**${escapeLarkMd(vp.logic || "见原话")}`);
+      if (vp.actionTrigger) lines.push(`**触发条件：**${escapeLarkMd(vp.actionTrigger)}`);
+    }
+
+    if (hasPlaybook && pb) {
+      lines.push("", "**3) 次日执行纪律**");
+      if (pb.goPlan) lines.push(`• 可出手(A)：${escapeLarkMd(pb.goPlan)}`);
+      if (pb.stopPlan) lines.push(`• 须防守(B)：${escapeLarkMd(pb.stopPlan)}`);
+      if (pb.forbidden) lines.push(`• 今日禁区：${escapeLarkMd(pb.forbidden)}`);
+    } else if (vp.decisionPrediction) {
+      lines.push(`**次日预案：**${escapeLarkMd(vp.decisionPrediction)}`);
+    }
+  } else {
+    if (reviews.length > 0) {
+      lines.push("", "**🎯 次日操作预案：**本条仅涉及今日复盘回顾，暂未新增次日执行标的。");
+    }
+    if (vp.logic || vp.actionTrigger) {
+      lines.push(`**核心逻辑：**${escapeLarkMd(vp.logic || "见原话")}`);
+      if (vp.actionTrigger) lines.push(`**触发条件：**${escapeLarkMd(vp.actionTrigger)}`);
+    }
   }
 
   if (vp.consistencyCheck) {

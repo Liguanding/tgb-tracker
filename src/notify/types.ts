@@ -3,6 +3,7 @@ import type {
   AuctionAnchor,
   ExecutionPlaybook,
   ItemKind,
+  ReviewAction,
   StockStrategy,
   ViewpointStance,
 } from "../db.ts";
@@ -29,6 +30,7 @@ export interface ViewpointNotification {
   auctionAnchors?: AuctionAnchor[];
   stockStrategies?: StockStrategy[];
   executionPlaybook?: ExecutionPlaybook;
+  reviewActions?: ReviewAction[];
   rawContent: string;
 }
 
