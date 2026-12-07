@@ -600,8 +600,10 @@ function createCli(): Command {
 
   program
     .command("digest")
-    .description("将指定日期的已沉淀观点生成《日度观点复盘简报》")
-    .option("--date <YYYY-MM-DD>", "指定日期（默认今天）")
+    .description("将指定日期或早盘回看窗口内的已沉淀观点生成《早盘执行策略单》")
+    .option("--date <YYYY-MM-DD>", "指定日期（默认今天；配合 --morning 可不传）")
+    .option("--morning", "早盘模式：汇总过去24小时（周一为64小时）观点生成《今日早盘执行策略》")
+    .option("--since-hours <hours>", "自定义回看小时数")
     .option("--blogger <id>", "只生成指定博主 ID 的日度简报")
     .option("--llm-pool <path>", "指定 llm-pool.json 路径")
     .option("--llm <selector>", "手动指定使用的模型节点（ID / 标签 / 模型名）")
@@ -610,6 +612,8 @@ function createCli(): Command {
     .action(
       async (opts: {
         date?: string;
+        morning?: boolean;
+        sinceHours?: string;
         blogger?: string;
         llmPool?: string;
         llm?: string;
@@ -618,6 +622,9 @@ function createCli(): Command {
       }) => {
         const config = loadAppConfig({ llmPoolFile: opts.llmPool });
         const dateStr = opts.date || getTodayDateString();
+        const sinceHours = opts.sinceHours
+          ? parsePositiveIntOption(opts.sinceHours, "--since-hours")
+          : undefined;
         const db = new TrackerDB(config.paths.dbPath);
 
         try {
@@ -626,6 +633,8 @@ function createCli(): Command {
             {
               dateStr,
               bloggerId: opts.blogger,
+              morning: Boolean(opts.morning),
+              sinceHours,
               mockAi: Boolean(opts.mockAi),
               push: Boolean(opts.push),
               llmSelector: opts.llm,
@@ -633,12 +642,18 @@ function createCli(): Command {
             },
           );
           if (results.length === 0) {
-            console.log(pc.yellow(`日期 ${dateStr} 暂无有效观点记录。`));
+            console.log(
+              pc.yellow(
+                opts.morning || sinceHours
+                  ? `最近回看窗口内暂无有效观点记录 (${dateStr})。`
+                  : `日期 ${dateStr} 暂无有效观点记录。`,
+              ),
+            );
             return;
           }
           for (const r of results) {
             console.log(
-              pc.green(`✓ [${r.bloggerName}] 已生成 ${r.dateStr} 复盘（${r.count} 条观点）-> ${r.filePath}`) +
+              pc.green(`✓ [${r.bloggerName}] 已生成 ${r.dateStr} 早盘策略（${r.count} 条观点）-> ${r.filePath}`) +
                 (r.pushed ? " [已推送]" : ""),
             );
           }

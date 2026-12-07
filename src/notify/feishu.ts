@@ -188,7 +188,7 @@ export function buildFeishuCardPayload(
         : `【${vp.stance}】${vp.bloggerName} · ${KIND_LABELS[vp.kind]}`;
     mdBody = formatFeishuViewpoint(vp);
   } else if (payload.type === "digest") {
-    title = `《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})`;
+    title = payload.title || `《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})`;
     template = "indigo";
     mdBody = escapeLarkMd(clip(payload.markdown, 3400));
   } else {

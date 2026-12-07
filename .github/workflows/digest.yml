@@ -1,13 +1,13 @@
-name: TGB Daily Digest
+name: TGB Morning Strategy
 
 on:
   schedule:
-    # 每日北京时间 23:45 生成当日观点汇总并推送
-    - cron: "45 15 * * *"
+    # 交易日（周一至周五）北京时间 08:50 触发，留出 GitHub Cron 延迟余量，确保 09:00 前后、09:15 竞价前收到《今日早盘执行策略》
+    - cron: "50 0 * * 1-5"
   workflow_dispatch:
     inputs:
       date:
-        description: "指定日期 (YYYY-MM-DD，留空默认今日)"
+        description: "指定日期 (YYYY-MM-DD，留空则自动汇总昨晚至早盘前的观点)"
         type: string
         default: ""
       no_push:
@@ -51,7 +51,7 @@ jobs:
             fi
           fi
 
-      - name: Generate and push daily digest
+      - name: Generate and push morning strategy
         env:
           TGB_COOKIE: ${{ secrets.TGB_COOKIE }}
           LLM_POOL_FILE: llm-pool.actions.json
@@ -69,9 +69,14 @@ jobs:
           MARKET_WINDOW_DAYS: "5"
           DATA_DIR: "./data"
         run: |
+          if [ -z "${{ github.event.inputs.date }}" ]; then
+            bun run once -- --seed-first --no-push
+          fi
           ARGS=""
           if [ -n "${{ github.event.inputs.date }}" ]; then
             ARGS="$ARGS --date ${{ github.event.inputs.date }}"
+          else
+            ARGS="$ARGS --morning"
           fi
           if [ "${{ github.event.inputs.no_push }}" != "true" ]; then
             ARGS="$ARGS --push"
@@ -93,6 +98,6 @@ jobs:
             git add -f data/market/history/*.json
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(state): digest snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git commit -m "chore(state): morning strategy snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             git push --force origin HEAD:refs/heads/state
           fi

@@ -601,6 +601,31 @@ export class TrackerDB {
     return rows.map(mapRow);
   }
 
+  /**
+   * 按起始时间窗口查询有效观点（用于早上9点早盘策略回看前一晚/周末及今晨全部观点）。
+   */
+  getViewpointsSince(cutoffIso: string, cutoffBeijing: string, bloggerId?: string): StoredViewpoint[] {
+    const rows = bloggerId
+      ? (this.db
+          .query(
+            `SELECT * FROM viewpoints
+             WHERE is_noise = 0 AND signal_level != 'repeat'
+               AND blogger_id = ?1
+               AND ((published_at != '' AND published_at >= ?2) OR (published_at = '' AND created_at >= ?3))
+             ORDER BY published_at ASC, id ASC`,
+          )
+          .all(bloggerId, cutoffBeijing, cutoffIso) as RawViewpointRow[])
+      : (this.db
+          .query(
+            `SELECT * FROM viewpoints
+             WHERE is_noise = 0 AND signal_level != 'repeat'
+               AND ((published_at != '' AND published_at >= ?1) OR (published_at = '' AND created_at >= ?2))
+             ORDER BY published_at ASC, id ASC`,
+          )
+          .all(cutoffBeijing, cutoffIso) as RawViewpointRow[]);
+    return rows.map(mapRow);
+  }
+
   getRecentViewpoints(limit = 20, bloggerId?: string): StoredViewpoint[] {
     const rows = bloggerId
       ? (this.db

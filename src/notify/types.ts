@@ -36,7 +36,7 @@ export interface ViewpointNotification {
 
 export type NotificationPayload =
   | { type: "viewpoint"; viewpoint: ViewpointNotification }
-  | { type: "digest"; bloggerName: string; dateStr: string; markdown: string }
+  | { type: "digest"; bloggerName: string; dateStr: string; markdown: string; title?: string }
   | { type: "alert"; title: string; message: string };
 
 export interface ChannelDeliveryResult {

@@ -7,7 +7,7 @@ import type { TaogubaClient } from "../src/collector/tgb.ts";
 import type { AppConfig, BloggerConfig } from "../src/config.ts";
 import { TrackerDB } from "../src/db.ts";
 import type { NotificationPayload, Notifier } from "../src/notify/index.ts";
-import { runOnce } from "../src/pipeline.ts";
+import { generateDailyDigests, runOnce } from "../src/pipeline.ts";
 
 const tempDirs: string[] = [];
 
@@ -430,6 +430,96 @@ describe("runOnce pipeline", () => {
     expect(res.totalProcessed).toBe(1);
     expect(db.getViewpointByKey("post:topic-ret")).toBeNull();
     expect(db.getViewpointByKey("reply:topic-ret:r-fresh")).not.toBeNull();
+    db.close();
+  });
+
+  test("generateDailyDigests --morning aggregates previous evening + weekend viewpoints and sends morning title", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-morning-"));
+    tempDirs.push(dir);
+    const config = makeConfig(dir);
+    const db = new TrackerDB(config.paths.dbPath);
+
+    const common = {
+      bloggerId: "11520081",
+      bloggerName: "风一样的胖刺猬",
+      kind: "post" as const,
+      topicId: "t",
+      topicTitle: "T",
+      url: "https://www.tgb.cn/a/t",
+      rawContent: "原文",
+      contextText: "",
+      mentionedStocks: ["华胜天成"],
+      sectors: ["算力"],
+      stance: "看多" as const,
+      logic: "强",
+      actionTrigger: "竞价承接",
+      signalLevel: "major" as const,
+      isNoise: false,
+    };
+
+    // 周五盘后观点（对周一 09:00 应被 64h 窗口命中；对周二 09:00 的 24h 窗口应被排除）
+    db.saveViewpoint({
+      ...common,
+      itemKey: "fri-post",
+      publishedAt: "2026-12-04 19:00",
+      summary: "周五复盘总结",
+    });
+
+    const sent: NotificationPayload[] = [];
+    const notifier: Notifier = {
+      hasChannels: () => true,
+      configuredChannels: () => ["dingtalk"],
+      async send(payload) {
+        sent.push(payload);
+        return [{ channel: "dingtalk", ok: true }];
+      },
+    };
+
+    // 周一 09:00 AM（64h 跨周末回看窗口，应命中周五盘后）
+    const monRes = await generateDailyDigests(
+      { config, db, notifier },
+      {
+        morning: true,
+        mockAi: true,
+        push: false,
+        now: new Date("2026-12-07T09:00:00+08:00"),
+      },
+    );
+    expect(monRes.length).toBe(1);
+    expect(monRes[0].count).toBe(1);
+    const monMd = readFileSync(monRes[0].filePath, "utf8");
+    expect(monMd).toContain("周五复盘总结");
+
+    // 周一晚间观点（对周二 09:00 应被 24h 窗口命中）
+    db.saveViewpoint({
+      ...common,
+      itemKey: "mon-night",
+      publishedAt: "2026-12-07 20:30",
+      summary: "周一晚间早盘预案",
+    });
+
+    // 周二 09:00 AM（24h 回看窗口）
+    const tueRes = await generateDailyDigests(
+      { config, db, notifier },
+      {
+        morning: true,
+        mockAi: true,
+        push: true,
+        now: new Date("2026-12-08T09:00:00+08:00"),
+      },
+    );
+    expect(tueRes.length).toBe(1);
+    expect(tueRes[0].dateStr).toBe("2026-12-08");
+    expect(tueRes[0].count).toBe(1);
+    expect(tueRes[0].filePath).toContain("2026-12-08-morning-digest.md");
+    expect(tueRes[0].pushed).toBe(true);
+    expect(sent[0]?.type).toBe("digest");
+    if (sent[0]?.type === "digest") {
+      expect(sent[0].title).toBe("《今日早盘执行策略》风一样的胖刺猬 (2026-12-08)");
+      expect(sent[0].markdown).toContain("周一晚间早盘预案");
+      expect(sent[0].markdown).not.toContain("周五复盘总结");
+    }
+
     db.close();
   });
 });

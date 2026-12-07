@@ -402,4 +402,59 @@ describe("TrackerDB", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("getViewpointsSince returns viewpoints in lookback window excluding noise and repeat", () => {
+    const db = new TrackerDB(":memory:");
+    const base = {
+      bloggerId: "11520081",
+      bloggerName: "风一样的胖刺猬",
+      kind: "post" as const,
+      topicId: "t",
+      topicTitle: "T",
+      url: "https://www.tgb.cn/a/t",
+      rawContent: "x",
+      contextText: "",
+      mentionedStocks: [],
+      sectors: [],
+      stance: "看多" as const,
+      logic: "l",
+      actionTrigger: "a",
+    };
+    db.saveViewpoint({
+      ...base,
+      itemKey: "too-old",
+      publishedAt: "2026-12-06 18:00",
+      summary: "前天",
+      signalLevel: "major",
+      isNoise: false,
+    });
+    db.saveViewpoint({
+      ...base,
+      itemKey: "yesterday-eve",
+      publishedAt: "2026-12-07 20:30",
+      summary: "昨晚复盘",
+      signalLevel: "major",
+      isNoise: false,
+    });
+    db.saveViewpoint({
+      ...base,
+      itemKey: "yesterday-repeat",
+      publishedAt: "2026-12-07 21:00",
+      summary: "重复观点",
+      signalLevel: "repeat",
+      isNoise: false,
+    });
+    db.saveViewpoint({
+      ...base,
+      itemKey: "morning-reply",
+      publishedAt: "2026-12-08 08:35",
+      summary: "今晨补充",
+      signalLevel: "delta",
+      isNoise: false,
+    });
+
+    const list = db.getViewpointsSince("2026-12-07T01:00:00.000Z", "2026-12-07 09:00", "11520081");
+    expect(list.map((v) => v.itemKey)).toEqual(["yesterday-eve", "morning-reply"]);
+    db.close();
+  });
 });

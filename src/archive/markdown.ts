@@ -159,20 +159,23 @@ export function writeDailyDigestMarkdown(params: {
   bloggerId: string;
   dateStr: string;
   markdown: string;
+  morning?: boolean;
 }): string {
   const dir = getBloggerNotesDir(params.notesDir, params.bloggerName, params.bloggerId);
   mkdirSync(dir, { recursive: true });
 
-  const filePath = join(dir, `${params.dateStr}-digest.md`);
+  const suffix = params.morning ? "morning-digest.md" : "digest.md";
+  const label = params.morning ? "今日早盘执行策略" : "次日早盘执行策略";
+  const filePath = join(dir, `${params.dateStr}-${suffix}`);
   const content = [
     "---",
     `blogger: "${params.bloggerName}"`,
     `blogger_id: "${params.bloggerId}"`,
     `date: ${params.dateStr}`,
-    `tags: [淘股吧, 次日策略]`,
+    `tags: [淘股吧, ${label}]`,
     "---",
     "",
-    `# ${params.bloggerName} · ${params.dateStr} 次日早盘执行策略`,
+    `# ${params.bloggerName} · ${params.dateStr} ${label}`,
     "",
     params.markdown.trim(),
     "",

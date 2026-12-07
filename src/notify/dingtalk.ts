@@ -179,7 +179,7 @@ export function buildDingTalkPayload(payload: NotificationPayload): Record<strin
   }
 
   if (payload.type === "digest") {
-    const title = `《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})`;
+    const title = payload.title || `《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})`;
     return {
       msgtype: "markdown",
       markdown: {

@@ -158,7 +158,8 @@ export function buildWeComPayload(payload: NotificationPayload): Record<string, 
 
     content = lines.join("\n");
   } else if (payload.type === "digest") {
-    content = `### 《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})\n\n${payload.markdown}`;
+    const title = payload.title || `《次日早盘执行策略》${payload.bloggerName} (${payload.dateStr})`;
+    content = `### ${title}\n\n${payload.markdown}`;
   } else {
     content = `### ⚠️ ${payload.title}\n\n${payload.message}`;
   }

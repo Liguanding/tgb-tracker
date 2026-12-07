@@ -16,6 +16,7 @@ import {
   type TaogubaClient,
 } from "./collector/tgb.ts";
 import {
+  formatBeijingTimestamp,
   getTodayDateString,
   loadBloggers,
   parseBeijingTimestampMs,
@@ -528,14 +529,39 @@ export async function generateDailyDigests(
   options: {
     dateStr?: string;
     bloggerId?: string;
+    morning?: boolean;
+    sinceHours?: number;
+    now?: Date;
     mockAi?: boolean;
     push?: boolean;
     llmSelector?: string;
     onFailover?: (msg: string) => void;
   } = {},
 ): Promise<DigestResult[]> {
-  const dateStr = options.dateStr || getTodayDateString();
-  const viewpoints = deps.db.getViewpointsByDate(dateStr, options.bloggerId);
+  const now = options.now ?? new Date();
+  const dateStr = options.dateStr || getTodayDateString(now);
+  let viewpoints: StoredViewpoint[];
+
+  if (options.morning || (options.sinceHours && options.sinceHours > 0)) {
+    const weekday = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Shanghai",
+      weekday: "short",
+    }).format(now);
+    const lookbackHours =
+      options.sinceHours && options.sinceHours > 0
+        ? options.sinceHours
+        : weekday === "Mon"
+          ? 64
+          : 24;
+    const cutoff = new Date(now.getTime() - lookbackHours * 3_600_000);
+    viewpoints = deps.db.getViewpointsSince(
+      cutoff.toISOString(),
+      formatBeijingTimestamp(cutoff),
+      options.bloggerId,
+    );
+  } else {
+    viewpoints = deps.db.getViewpointsByDate(dateStr, options.bloggerId);
+  }
   if (viewpoints.length === 0) return [];
 
   const grouped = new Map<string, StoredViewpoint[]>();
@@ -596,6 +622,7 @@ export async function generateDailyDigests(
         viewpoints: list,
         playbook,
         marketContext,
+        morning: Boolean(options.morning),
       });
       markdown = await llm.complete(messages, {
         maxTokens: 2400,
@@ -611,6 +638,7 @@ export async function generateDailyDigests(
       bloggerId,
       dateStr,
       markdown,
+      morning: Boolean(options.morning),
     });
 
     let pushed = false;
@@ -620,6 +648,7 @@ export async function generateDailyDigests(
         bloggerName,
         dateStr,
         markdown,
+        title: options.morning ? `《今日早盘执行策略》${bloggerName} (${dateStr})` : undefined,
       });
       pushed = delivery.some((d) => d.ok);
     }
