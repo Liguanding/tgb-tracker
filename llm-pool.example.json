@@ -1,0 +1,41 @@
+{
+  "strategy": "priority",
+  "cooldownSeconds": 180,
+  "maxRetriesPerNode": 1,
+  "default": {
+    "gate": ["relay-openai-responses", "relay-claude-strong"],
+    "viewpoint": ["relay-openai-responses", "relay-claude-strong"],
+    "digest": ["relay-claude-strong", "relay-openai-responses"]
+  },
+  "nodes": [
+    {
+      "id": "relay-openai-responses",
+      "name": "中转站A - OpenAI Responses",
+      "protocol": "openai-responses",
+      "baseUrl": "https://relay-a.example.com/v1",
+      "apiKey": "${RELAY_A_API_KEY}",
+      "model": "gpt-5",
+      "priority": 1,
+      "weight": 10,
+      "timeoutMs": 60000,
+      "enabled": true,
+      "tags": ["fast", "viewpoint"],
+      "headers": {
+        "x-openai-actor-authorization": "local-image-extension"
+      }
+    },
+    {
+      "id": "relay-claude-strong",
+      "name": "中转站B - Claude Sonnet",
+      "protocol": "anthropic",
+      "baseUrl": "https://relay-b.example.com",
+      "apiKey": "${RELAY_B_API_KEY}",
+      "model": "claude-3-5-sonnet-20241022",
+      "priority": 2,
+      "weight": 5,
+      "timeoutMs": 90000,
+      "enabled": true,
+      "tags": ["strong", "digest"]
+    }
+  ]
+}

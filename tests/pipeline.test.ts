@@ -1,0 +1,434 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LlmClient } from "../src/ai/client.ts";
+import type { TaogubaClient } from "../src/collector/tgb.ts";
+import type { AppConfig, BloggerConfig } from "../src/config.ts";
+import { TrackerDB } from "../src/db.ts";
+import type { NotificationPayload, Notifier } from "../src/notify/index.ts";
+import { runOnce } from "../src/pipeline.ts";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeConfig(dataDir: string): AppConfig {
+  return {
+    llm: {
+      protocol: "openai",
+      baseUrl: "https://mock.local/v1",
+      apiKey: "test",
+      model: "mock",
+      timeoutMs: 5000,
+    },
+    llmPool: {
+      source: "env",
+      strategy: "priority",
+      cooldownSeconds: 180,
+      maxRetriesPerNode: 1,
+      default: {},
+      nodes: [
+        {
+          id: "env-default",
+          name: "Mock Node",
+          protocol: "openai",
+          baseUrl: "https://mock.local/v1",
+          apiKey: "test",
+          model: "mock",
+          priority: 1,
+          weight: 1,
+          timeoutMs: 5000,
+          enabled: true,
+          tags: ["default"],
+        },
+      ],
+    },
+    webhooks: {},
+    pushMinLevel: "delta",
+    retentionDays: 0,
+    market: {
+      enabled: false,
+      localCacheDir: join(dataDir, "market/history"),
+      autoFetch: false,
+      windowDays: 5,
+    },
+    polling: { peakSeconds: 120, offpeakSeconds: 600, requestDelayMs: 0 },
+    paths: {
+      dataDir,
+      dbPath: join(dataDir, "tracker.db"),
+      notesDir: join(dataDir, "notes"),
+      bloggersFile: join(dataDir, "bloggers.json"),
+      llmPoolFile: join(dataDir, "llm-pool.json"),
+    },
+  };
+}
+
+function makeMockClient(): TaogubaClient {
+  return {
+    hasCookie: () => true,
+    async getUserProfile(id: string) {
+      return {
+        userId: id,
+        userName: "测试游资",
+        fansCount: 1000,
+        followingCount: 10,
+        url: `https://www.tgb.cn/blog/${id}`,
+      };
+    },
+    async getUserPosts() {
+      return [
+        {
+          newTopicId: "topic1",
+          title: "12月7日盘后复盘",
+          viewCount: 1000,
+          replyCount: 3,
+          postedAt: "2026-12-07 18:00",
+          url: "https://www.tgb.cn/a/topic1",
+        },
+      ];
+    },
+    async getUserReplies() {
+      return [];
+    },
+    async fetchTopic() {
+      return {
+        topicId: "999",
+        newTopicId: "topic1",
+        url: "https://www.tgb.cn/a/topic1",
+        title: "12月7日盘后复盘",
+        author: "测试游资",
+        authorId: "252069",
+        publishedAt: "2026-12-07 18:00",
+        viewCount: 1000,
+        replyCount: 2,
+        likeCount: 10,
+        content: "今天AI应用方向放量走强，关注前排换手。",
+        contentHtml: "<p>今天AI应用方向放量走强，关注前排换手。</p>",
+        images: [],
+        replies: [
+          {
+            replyId: "r1",
+            author: "测试游资",
+            authorId: "252069",
+            isAuthor: true,
+            time: "2026-12-07 18:10",
+            floor: "2楼",
+            likeCount: 5,
+            content: "谢谢支持",
+            contentHtml: "<p>谢谢支持</p>",
+            images: [],
+          },
+          {
+            replyId: "r2",
+            author: "测试游资",
+            authorId: "252069",
+            isAuthor: true,
+            time: "2026-12-07 18:20",
+            floor: "3楼",
+            likeCount: 8,
+            content: "补充一句，明天若高开太多就不追了，等分歧。",
+            contentHtml: "<p>补充一句，明天若高开太多就不追了，等分歧。</p>",
+            images: [],
+          },
+        ],
+        page: 1,
+        totalPages: 1,
+        sort: "latest",
+      };
+    },
+  };
+}
+
+describe("runOnce pipeline", () => {
+  test("processes unseen items, filters noise, archives Markdown, and pushes once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-pipe-"));
+    tempDirs.push(dir);
+    const config = makeConfig(dir);
+    const db = new TrackerDB(config.paths.dbPath);
+    const bloggers: BloggerConfig[] = [
+      {
+        id: "252069",
+        trackPosts: true,
+        trackAuthorReplies: true,
+        trackCrossReplies: false,
+        maxActiveTopics: 5,
+        maxReplyTopics: 5,
+      },
+    ];
+
+    const sent: NotificationPayload[] = [];
+    const notifier: Notifier = {
+      hasChannels: () => true,
+      configuredChannels: () => ["feishu"],
+      async send(payload) {
+        sent.push(payload);
+        return [{ channel: "feishu", ok: true }];
+      },
+    };
+
+    const llmClient: LlmClient = {
+      async complete(messages, opts) {
+        const userText = messages[1]?.content || "";
+        if (opts?.task === "gate") {
+          if (userText.includes("价不到不追")) {
+            return JSON.stringify({ level: "repeat", reason: "重复已有原则", target_stock: "" });
+          }
+          return JSON.stringify({ level: "delta", reason: "分歧提示", target_stock: "测试股" });
+        }
+        return JSON.stringify({
+          is_noise: false,
+          summary: "AI应用走强但不追高",
+          mentioned_stocks: ["测试股"],
+          sectors: ["AI应用"],
+          stance: "观望",
+          logic: "高开过多不追，等分歧承接",
+          action_trigger: "明日盘中分歧",
+          cycle_stage: "冰转暖观察窗",
+          pattern_match: "中位出清后试错",
+          decision_prediction: "A情景分歧转强低吸，B情景观望",
+          consistency_check: "延续前日思路",
+          sentiment_verification: "9:25 锚定标正向",
+          auction_anchors: [
+            { stock: "测试锚", role: "高标", beat_expectation: "红盘", miss_expectation: "跌停" },
+          ],
+          stock_strategies: [
+            {
+              stock: "测试股",
+              sector: "AI应用",
+              role: "趋势核心",
+              exceed_rule: "平开承接",
+              buy_plan: "水下低吸1成",
+              abort_or_exit: "破均线止损",
+            },
+          ],
+          execution_playbook: {
+            go_plan: "低吸测试股",
+            stop_plan: "空仓",
+            forbidden: "不追高",
+          },
+        });
+      },
+    };
+
+    const res1 = await runOnce({
+      config,
+      bloggers,
+      db,
+      client: makeMockClient(),
+      llmClient,
+      notifier,
+      log: () => {},
+      warn: () => {},
+    });
+
+    // 谢谢支持 被前置规则 0 Token 过滤，主帖走 major，第2条回复走 delta
+    expect(res1.totalFetched).toBe(3);
+    expect(res1.totalPreFiltered).toBe(1);
+    expect(res1.totalMajor).toBe(1);
+    expect(res1.totalDelta).toBe(1);
+    expect(res1.totalNoise).toBe(1);
+    expect(res1.totalPushed).toBe(2);
+    expect(sent.length).toBe(2);
+
+    const mdPath = join(config.paths.notesDir, "测试游资_252069", "2026-12-07.md");
+    expect(existsSync(mdPath)).toBe(true);
+    const mdContent = readFileSync(mdPath, "utf8");
+    expect(mdContent).toContain("AI应用走强但不追高");
+    expect(mdContent).toContain("具体标的操作策略");
+    expect(mdContent).toContain("测试股");
+    expect(mdContent).not.toContain("谢谢支持");
+
+    // Second run with identical content should do zero work
+    const res2 = await runOnce({
+      config,
+      bloggers,
+      db,
+      client: makeMockClient(),
+      llmClient,
+      notifier,
+      log: () => {},
+      warn: () => {},
+    });
+    expect(res2.totalProcessed).toBe(0);
+    expect(res2.totalPushed).toBe(0);
+
+    // Repeat reply should be silenced (no Stage 2, no push) & pushMinLevel="major" suppresses delta push
+    const repeatClient = makeMockClient();
+    repeatClient.fetchTopic = async () => ({
+      ...(await makeMockClient().fetchTopic("topic1")),
+      replies: [
+        {
+          replyId: "r-repeat",
+          author: "测试游资",
+          authorId: "252069",
+          isAuthor: true,
+          time: "2026-12-07 18:30",
+          floor: "4楼",
+          likeCount: 1,
+          content: "价不到不追",
+          contentHtml: "<p>价不到不追</p>",
+          images: [],
+        },
+        {
+          replyId: "r-delta-muted",
+          author: "测试游资",
+          authorId: "252069",
+          isAuthor: true,
+          time: "2026-12-07 18:35",
+          floor: "5楼",
+          likeCount: 2,
+          content: "中国长城看均线",
+          contentHtml: "<p>中国长城看均线</p>",
+          images: [],
+        },
+      ],
+    });
+    const majorOnlyConfig = { ...config, pushMinLevel: "major" as const };
+    const res3 = await runOnce({
+      config: majorOnlyConfig,
+      bloggers,
+      db,
+      client: repeatClient,
+      llmClient,
+      notifier,
+      log: () => {},
+      warn: () => {},
+    });
+    expect(res3.totalRepeat).toBe(1);
+    expect(res3.totalDelta).toBe(1);
+    expect(res3.totalPushed).toBe(0);
+    db.close();
+  });
+
+  test("supports --seed and --latest modes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-seed-"));
+    tempDirs.push(dir);
+    const config = makeConfig(dir);
+    const db = new TrackerDB(config.paths.dbPath);
+    const bloggers: BloggerConfig[] = [
+      {
+        id: "252069",
+        trackPosts: true,
+        trackAuthorReplies: true,
+        trackCrossReplies: false,
+        maxActiveTopics: 5,
+        maxReplyTopics: 5,
+      },
+    ];
+
+    const notifier: Notifier = {
+      hasChannels: () => false,
+      configuredChannels: () => [],
+      async send() {
+        return [];
+      },
+    };
+
+    const seedRes = await runOnce(
+      { config, bloggers, db, client: makeMockClient(), notifier, log: () => {}, warn: () => {} },
+      { seed: true },
+    );
+    expect(seedRes.bloggers[0].seededCount).toBe(3);
+    expect(seedRes.totalProcessed).toBe(0);
+
+    // Fresh DB with --latest 1 should only analyze 1 newest item and seed the other 2
+    const db2 = new TrackerDB(":memory:");
+    const latestRes = await runOnce(
+      { config, bloggers, db: db2, client: makeMockClient(), notifier, log: () => {}, warn: () => {} },
+      { latest: 1, mockAi: true, noPush: true },
+    );
+    expect(latestRes.bloggers[0].seededCount).toBe(2);
+    expect(latestRes.totalProcessed).toBe(1);
+    db.close();
+    db2.close();
+  });
+
+  test("skips unseen items older than retentionDays to prevent re-analysis after pruning", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-ret-"));
+    tempDirs.push(dir);
+    const config = { ...makeConfig(dir), retentionDays: 3 };
+    const db = new TrackerDB(config.paths.dbPath);
+    const bloggers: BloggerConfig[] = [
+      {
+        id: "252069",
+        trackPosts: true,
+        trackAuthorReplies: true,
+        trackCrossReplies: false,
+        maxActiveTopics: 5,
+        maxReplyTopics: 5,
+      },
+    ];
+    const client: TaogubaClient = {
+      ...makeMockClient(),
+      async getUserPosts() {
+        return [
+          {
+            newTopicId: "topic-ret",
+            title: "跨多日复盘帖",
+            viewCount: 1000,
+            replyCount: 2,
+            postedAt: "2026-12-02 18:00",
+            url: "https://www.tgb.cn/a/topic-ret",
+          },
+        ];
+      },
+      async fetchTopic() {
+        return {
+          topicId: "888",
+          newTopicId: "topic-ret",
+          url: "https://www.tgb.cn/a/topic-ret",
+          title: "跨多日复盘帖",
+          author: "测试游资",
+          authorId: "252069",
+          publishedAt: "2026-12-02 18:00",
+          viewCount: 1000,
+          replyCount: 1,
+          likeCount: 5,
+          content: "四天前的主帖，超出3天保留期不应被重复分析。",
+          contentHtml: "<p>四天前的主帖</p>",
+          images: [],
+          replies: [
+            {
+              replyId: "r-fresh",
+              author: "测试游资",
+              authorId: "252069",
+              isAuthor: true,
+              time: "2026-12-07 19:00",
+              floor: "2楼",
+              likeCount: 3,
+              content: "最新补充：明天竞价观察华胜天成强弱。",
+              contentHtml: "<p>最新补充</p>",
+              images: [],
+            },
+          ],
+          page: 1,
+          totalPages: 1,
+          sort: "latest",
+        };
+      },
+    };
+    const notifier: Notifier = {
+      hasChannels: () => false,
+      configuredChannels: () => [],
+      async send() {
+        return [];
+      },
+    };
+
+    const res = await runOnce(
+      { config, bloggers, db, client, notifier, log: () => {}, warn: () => {} },
+      { mockAi: true, noPush: true, now: new Date("2026-12-07T20:00:00+08:00") },
+    );
+    expect(res.totalFetched).toBe(2);
+    expect(res.totalProcessed).toBe(1);
+    expect(db.getViewpointByKey("post:topic-ret")).toBeNull();
+    expect(db.getViewpointByKey("reply:topic-ret:r-fresh")).not.toBeNull();
+    db.close();
+  });
+});

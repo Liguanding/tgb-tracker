@@ -1,0 +1,11 @@
+[
+  {
+    "id": "252069",
+    "alias": "示例博主（替换为你要跟踪的博主ID或主页URL）",
+    "trackPosts": true,
+    "trackAuthorReplies": true,
+    "trackCrossReplies": true,
+    "maxActiveTopics": 5,
+    "maxReplyTopics": 5
+  }
+]

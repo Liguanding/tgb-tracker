@@ -1,0 +1,6 @@
+node_modules/
+.env
+llm-pool.json
+data/
+*.log
+.DS_Store

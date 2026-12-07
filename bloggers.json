@@ -1,0 +1,12 @@
+[
+  {
+    "id": "11520081",
+    "alias": "风一样的胖刺猬",
+    "playbookFile": "./playbooks/11520081.md",
+    "trackPosts": true,
+    "trackAuthorReplies": true,
+    "trackCrossReplies": true,
+    "maxActiveTopics": 5,
+    "maxReplyTopics": 5
+  }
+]

@@ -1,0 +1,60 @@
+{
+  "strategy": "priority",
+  "cooldownSeconds": 180,
+  "maxRetriesPerNode": 1,
+  "default": {
+    "gate": [
+      "asia-6901-deepseek-claude",
+      "asia-6901-openai"
+    ],
+    "viewpoint": [
+      "asia-6901-deepseek-claude",
+      "asia-6901-openai"
+    ],
+    "digest": [
+      "asia-6901-openai",
+      "asia-6901-deepseek-claude"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "asia-6901-openai",
+      "name": "OpenAI (asia.6901.top Responses)",
+      "protocol": "openai-responses",
+      "baseUrl": "https://asia.6901.top/v1",
+      "apiKey": "${ASIA_6901_OPENAI_API_KEY}",
+      "model": "gpt-6.2-sol",
+      "priority": 2,
+      "weight": 10,
+      "timeoutMs": 120000,
+      "enabled": true,
+      "tags": [
+        "strong",
+        "viewpoint",
+        "digest"
+      ],
+      "headers": {
+        "x-openai-actor-authorization": "local-image-extension"
+      }
+    },
+    {
+      "id": "asia-6901-deepseek-claude",
+      "name": "DeepSeek (asia.6901.top Anthropic)",
+      "protocol": "anthropic",
+      "baseUrl": "https://asia.6901.top",
+      "apiKey": "${ASIA_6901_CLAUDE_API_KEY}",
+      "model": "deepseek-v4.1-flash",
+      "priority": 1,
+      "weight": 10,
+      "timeoutMs": 60000,
+      "enabled": true,
+      "tags": [
+        "fast",
+        "deepseek",
+        "claude",
+        "viewpoint",
+        "digest"
+      ]
+    }
+  ]
+}

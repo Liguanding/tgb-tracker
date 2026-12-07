@@ -1,0 +1,89 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  formatMarketContextForPrompt,
+  loadCachedMarketDays,
+  summarizeMarketDays,
+  type RawMarketDay,
+} from "../src/market/review.ts";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+const day = (
+  date: string,
+  up: RawMarketDay["up"],
+  previous: RawMarketDay["previous"] = [],
+  down: RawMarketDay["down"] = [],
+): RawMarketDay => ({
+  date,
+  market: { up: 2500, down: 2400, turnover: 18500, source: "东方财富行情" },
+  sealRate: 0.72,
+  up,
+  down,
+  previous,
+});
+
+const stock = (code: string, level: number, change: number | null = 0, theme = "机器人", boardType = "换手板") => ({
+  code,
+  name: code,
+  level,
+  theme,
+  boardType,
+  change,
+});
+
+describe("Market Context Engine (review.mjs compatible)", () => {
+  test("computes breaks, firstDown, returnUp, breakout, follow, boards, and premium accurately", () => {
+    const raw: RawMarketDay[] = [
+      day("2026-11-24", [stock("高标", 5, 0, "机器人", "一字板")]),
+      day("2026-11-25", [stock("低位", 2)], [stock("高标", 5, -5)]),
+      day("2026-11-26", [stock("低位", 3), stock("同题材", 1)], [stock("低位", 2, 5)], [["高标", "高标"]]),
+      day("2026-11-27", [stock("新高", 6), stock("高标", 1)], [stock("低位", 3, null)]),
+      day("2026-11-30", [stock("高标", 2)]),
+    ];
+
+    const summarized = summarizeMarketDays(raw);
+    expect(summarized[1].breaks.map((b) => b.code)).toEqual(["高标"]);
+    expect(summarized[1].premium).toBeCloseTo(-0.05, 5);
+    expect(summarized[1].follow).toMatch(/D\+0.*低位/);
+    expect(summarized[2].firstDown.map((d) => d.code)).toEqual(["高标"]);
+    expect(summarized[2].rank[0]).toEqual(["机器人", 2]);
+    expect(summarized[3].returnUp.map((r) => r.code)).toEqual(["高标"]);
+    expect(summarized[3].breakout).toMatch(/5进6/);
+    expect(summarized[4].returnUp.map((r) => r.name)).toEqual(["高标 第2次"]);
+    expect(summarized[0].boards.oneWordHeight).toBe(5);
+    expect(summarized[3].boards.turnoverHeight).toBe(6);
+
+    const promptText = formatMarketContextForPrompt(summarized, 3);
+    expect(promptText).toContain("近 3 个交易日客观情绪周期表");
+    expect(promptText).toContain("2026-11-30");
+    expect(promptText).toContain("题材风口 TOP6");
+  });
+
+  test("loads and deduplicates cached market JSON files across directories", () => {
+    const dirA = mkdtempSync(join(tmpdir(), "tgb-mkt-a-"));
+    const dirB = mkdtempSync(join(tmpdir(), "tgb-mkt-b-"));
+    tempDirs.push(dirA, dirB);
+
+    writeFileSync(
+      join(dirA, "2026-12-03.json"),
+      JSON.stringify(day("2026-12-03", [stock("000001", 3)])),
+    );
+    writeFileSync(
+      join(dirB, "2026-12-04.json"),
+      JSON.stringify(day("2026-12-04", [stock("000002", 4)])),
+    );
+    writeFileSync(join(dirB, "ignore-me.json"), JSON.stringify({ foo: "bar" }));
+
+    const loaded = loadCachedMarketDays([dirA, dirB]);
+    expect(loaded.map((d) => d.date)).toEqual(["2026-12-03", "2026-12-04"]);
+  });
+});

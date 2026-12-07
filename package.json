@@ -1,0 +1,32 @@
+{
+  "name": "tgb-tracker",
+  "version": "0.1.0",
+  "description": "淘股吧博主观点实时跟踪与 AI 总结推送工具",
+  "type": "module",
+  "bin": {
+    "tgb-tracker": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "doctor": "bun run src/index.ts doctor",
+    "once": "bun run src/index.ts once",
+    "watch": "bun run src/index.ts watch",
+    "digest": "bun run src/index.ts digest",
+    "models": "bun run src/index.ts models",
+    "stats": "bun run src/index.ts stats",
+    "prune": "bun run src/index.ts prune",
+    "test-push": "bun run src/index.ts test-push",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "commander": "^15.1.0",
+    "picocolors": "^1.1.1",
+    "tgb-cli": "github:lisniuse/tgb-cli#f4a6ac39b0e8b2e2492ff6282bd7a19d8f341b08"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.3"
+  }
+}
