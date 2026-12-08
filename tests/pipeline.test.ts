@@ -7,7 +7,7 @@ import type { TaogubaClient } from "../src/collector/tgb.ts";
 import type { AppConfig, BloggerConfig } from "../src/config.ts";
 import { TrackerDB } from "../src/db.ts";
 import type { NotificationPayload, Notifier } from "../src/notify/index.ts";
-import { generateDailyDigests, runOnce } from "../src/pipeline.ts";
+import { generateDailyDigests, runEveningPrediction, runOnce } from "../src/pipeline.ts";
 
 const tempDirs: string[] = [];
 
@@ -520,6 +520,152 @@ describe("runOnce pipeline", () => {
       expect(sent[0].markdown).not.toContain("周五复盘总结");
     }
 
+    db.close();
+  });
+
+  test("runEveningPrediction saves & pushes prediction, skips holidays, and feeds morning cross-validation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-predict-"));
+    tempDirs.push(dir);
+    const config = makeConfig(dir);
+    const db = new TrackerDB(config.paths.dbPath);
+
+    const sent: NotificationPayload[] = [];
+    const notifier: Notifier = {
+      hasChannels: () => true,
+      configuredChannels: () => ["dingtalk"],
+      async send(payload) {
+        sent.push(payload);
+        return [{ channel: "dingtalk", ok: true }];
+      },
+    };
+
+    const holidayRes = await runEveningPrediction(
+      { config, db, notifier },
+      {
+        dateStr: "2026-12-06",
+        screenResult: {
+          isTradingDay: false,
+          dateStr: "2026-12-06",
+          reason: "非交易日",
+          marketStats: null,
+          marketContext: "",
+          cycleHint: "",
+          candidates: [],
+          passedHighBoard: [],
+          passedLowBoard: [],
+          rejected: [],
+        },
+        push: true,
+      },
+    );
+    expect(holidayRes.isTradingDay).toBe(false);
+    expect(sent.length).toBe(0);
+
+    const candidate = {
+      code: "000521",
+      name: "长虹美菱",
+      lbc: 3,
+      price: 6.07,
+      floatCapYi: 53.1,
+      amountYi: 4.74,
+      turnoverPct: 9.16,
+      theme: "白色家电",
+      boardType: "换手板",
+      firstTime: "09:31:33",
+      lastTime: "09:31:33",
+      zbc: 0,
+      sixMonthMaxBoard: 0,
+      sixMonthHad5Plus: false,
+      dev10Pct: 24,
+      dev30Pct: 28,
+      passed: true,
+      rejectReasons: [],
+      bucket: "high_board" as const,
+      notes: ["黄金市值 53.1亿"],
+    };
+
+    const predRes = await runEveningPrediction(
+      { config, db, notifier },
+      {
+        dateStr: "2026-12-08",
+        now: new Date("2026-12-08T17:30:00+08:00"),
+        mockAi: true,
+        push: true,
+        screenResult: {
+          isTradingDay: true,
+          dateStr: "2026-12-08",
+          marketStats: {
+            dateStr: "2026-12-08",
+            upCount: 5235,
+            downCount: 312,
+            turnoverYi: 15687,
+            ztCount: 108,
+            dtCount: 4,
+            zbCount: 25,
+            sealRatePct: 81,
+            maxLbc: 4,
+            topThemes: [{ theme: "白色家电", count: 5 }],
+            yesterdayPremiumPct: 3.2,
+          },
+          marketContext: "",
+          cycleHint: "修复/普涨加速",
+          candidates: [candidate],
+          passedHighBoard: [candidate],
+          passedLowBoard: [],
+          rejected: [],
+        },
+      },
+    );
+    expect(predRes.isTradingDay).toBe(true);
+    expect(predRes.passedCount).toBe(1);
+    expect(predRes.pushed).toBe(true);
+    expect(existsSync(predRes.filePath)).toBe(true);
+    expect(sent[0]?.type).toBe("digest");
+    if (sent[0]?.type === "digest") {
+      expect(sent[0].title).toBe("《客观盘后筛股与次日预测》(2026-12-08)");
+      expect(sent[0].markdown).toContain("长虹美菱");
+    }
+
+    // 翌日早盘策略应自动加载昨晚预测用于交叉对照
+    db.saveViewpoint({
+      itemKey: "tue-eve",
+      bloggerId: "11520081",
+      bloggerName: "风一样的胖刺猬",
+      kind: "post",
+      topicId: "t2",
+      topicTitle: "周二晚盘",
+      url: "https://www.tgb.cn/a/t2",
+      publishedAt: "2026-12-08 20:00",
+      rawContent: "明天继续看修复，观察长虹美菱竞价。",
+      contextText: "",
+      summary: "继续观察长虹美菱",
+      mentionedStocks: ["长虹美菱"],
+      sectors: ["白色家电"],
+      stance: "看多",
+      logic: "连板换手",
+      actionTrigger: "高开换手",
+      signalLevel: "major",
+      isNoise: false,
+    });
+
+    let capturedDigestUserPrompt = "";
+    const spyLlm: LlmClient = {
+      async complete(msgs) {
+        capturedDigestUserPrompt = msgs[1]?.content || "";
+        return "交叉对照早盘策略输出";
+      },
+    };
+    const morningRes = await generateDailyDigests(
+      { config, db, llmClient: spyLlm, notifier },
+      {
+        morning: true,
+        push: false,
+        now: new Date("2026-12-09T08:55:00+08:00"),
+      },
+    );
+    expect(morningRes.length).toBe(1);
+    expect(capturedDigestUserPrompt).toContain("系统昨日独立客观预测记录（2026-12-08");
+    expect(capturedDigestUserPrompt).toContain("长虹美菱(000521)");
     db.close();
   });
 });

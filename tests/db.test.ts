@@ -457,4 +457,62 @@ describe("TrackerDB", () => {
     expect(list.map((v) => v.itemKey)).toEqual(["yesterday-eve", "morning-reply"]);
     db.close();
   });
+
+  test("stores predictions and prunes predictions older than 3 days", () => {
+    const db = new TrackerDB(":memory:");
+    db.savePrediction(
+      {
+        dateStr: "2026-12-03",
+        cycleStage: "分歧",
+        marketSummary: "旧摘要",
+        candidates: [],
+        markdown: "旧预测",
+      },
+      new Date("2026-12-03T09:30:00Z"),
+    );
+    db.savePrediction(
+      {
+        dateStr: "2026-12-07",
+        cycleStage: "弱修复",
+        marketSummary: "昨日摘要",
+        candidates: [
+          {
+            code: "000521",
+            name: "长虹美菱",
+            lbc: 3,
+            price: 6.07,
+            floatCapYi: 53.1,
+            amountYi: 4.74,
+            turnoverPct: 9.16,
+            theme: "白色家电",
+            boardType: "换手板",
+            firstTime: "09:31:33",
+            lastTime: "09:31:33",
+            zbc: 0,
+            sixMonthMaxBoard: 0,
+            sixMonthHad5Plus: false,
+            dev10Pct: 22.1,
+            dev30Pct: 25.0,
+            passed: true,
+            rejectReasons: [],
+            bucket: "high_board",
+          },
+        ],
+        markdown: "新预测",
+      },
+      new Date("2026-12-07T09:30:00Z"),
+    );
+    db.markPredictionPushed("2026-12-07", new Date("2026-12-07T09:31:00Z"));
+
+    const latest = db.getLatestPrediction("2026-12-08");
+    expect(latest?.dateStr).toBe("2026-12-07");
+    expect(latest?.pushedAt).not.toBeNull();
+    expect(latest?.candidates[0]?.name).toBe("长虹美菱");
+
+    const pruned = db.pruneOldData(3, new Date("2026-12-08T01:00:00Z"));
+    expect(pruned.deletedPredictions).toBe(1);
+    expect(db.getPredictionByDate("2026-12-03")).toBeNull();
+    expect(db.getPredictionByDate("2026-12-07")).not.toBeNull();
+    db.close();
+  });
 });

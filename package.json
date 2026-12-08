@@ -12,6 +12,7 @@
     "once": "bun run src/index.ts once",
     "watch": "bun run src/index.ts watch",
     "digest": "bun run src/index.ts digest",
+    "predict": "bun run src/index.ts predict",
     "models": "bun run src/index.ts models",
     "stats": "bun run src/index.ts stats",
     "prune": "bun run src/index.ts prune",

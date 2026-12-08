@@ -1,0 +1,94 @@
+name: TGB Evening Prediction
+
+on:
+  # 定时触发已交由 cron-job.org (工作日 17:30 UTC+8) 准点调用 workflow_dispatch
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "指定交易日 (YYYY-MM-DD，留空则自动按今日收盘预测)"
+        type: string
+        default: ""
+      no_push:
+        description: "仅生成不推送 Webhook"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tgb-tracker-state
+  cancel-in-progress: false
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Restore state from state branch
+        run: |
+          mkdir -p data/market/history data/notes
+          if git ls-remote --exit-code --heads origin state >/dev/null 2>&1; then
+            git fetch --depth=1 origin state
+            if git cat-file -e origin/state:data/tracker.db 2>/dev/null; then
+              git show origin/state:data/tracker.db > data/tracker.db
+            fi
+            if git cat-file -e origin/state:data/market/history 2>/dev/null; then
+              git archive origin/state data/market/history | tar -x -C .
+            fi
+          fi
+
+      - name: Screen closing market and push prediction
+        env:
+          LLM_POOL_FILE: llm-pool.actions.json
+          ASIA_6901_OPENAI_API_KEY: ${{ secrets.ASIA_6901_OPENAI_API_KEY }}
+          ASIA_6901_CLAUDE_API_KEY: ${{ secrets.ASIA_6901_CLAUDE_API_KEY }}
+          DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
+          DINGTALK_WEBHOOK_SECRET: ${{ secrets.DINGTALK_WEBHOOK_SECRET }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          DATA_RETENTION_DAYS: ${{ vars.DATA_RETENTION_DAYS || '3' }}
+          MARKET_CONTEXT_ENABLED: "true"
+          MARKET_AUTO_FETCH: "true"
+          MARKET_WINDOW_DAYS: "5"
+          DATA_DIR: "./data"
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.date }}" ]; then
+            ARGS="$ARGS --date ${{ github.event.inputs.date }}"
+          fi
+          if [ "${{ github.event.inputs.no_push }}" != "true" ]; then
+            ARGS="$ARGS --push"
+          fi
+          bun run predict -- $ARGS
+          bun run stats -- --date today || true
+
+      - name: Persist state snapshot
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan state-snapshot
+          git reset --quiet || true
+          if [ -f data/tracker.db ]; then
+            git add -f data/tracker.db
+          fi
+          if ls data/market/history/*.json >/dev/null 2>&1; then
+            git add -f data/market/history/*.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(state): evening prediction snapshot $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push --force origin HEAD:refs/heads/state
+          fi

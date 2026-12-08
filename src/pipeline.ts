@@ -7,8 +7,8 @@ import {
 } from "./ai/analyzer.ts";
 import { type LlmClient } from "./ai/client.ts";
 import { createLlmPool } from "./ai/pool.ts";
-import { buildDailyDigestMessages } from "./ai/prompts.ts";
-import { appendViewpointMarkdown, writeDailyDigestMarkdown } from "./archive/markdown.ts";
+import { buildDailyDigestMessages, buildPredictionMessages } from "./ai/prompts.ts";
+import { appendViewpointMarkdown, writeDailyDigestMarkdown, writePredictionMarkdown } from "./archive/markdown.ts";
 import {
   collectBloggerItems,
   createDefaultTaogubaClient,
@@ -23,8 +23,13 @@ import {
   type AppConfig,
   type BloggerConfig,
 } from "./config.ts";
-import { TrackerDB, type StoredViewpoint } from "./db.ts";
+import { TrackerDB, type StoredPrediction, type StoredViewpoint } from "./db.ts";
 import { loadMarketContext } from "./market/review.ts";
+import {
+  formatScreenerForPrompt,
+  screenClosingMarket,
+  type ClosingScreenResult,
+} from "./market/screener.ts";
 import { createWebhookNotifier, type Notifier } from "./notify/index.ts";
 
 const COOKIE_ALERT_COOLDOWN_MS = 2 * 60 * 60 * 1000;
@@ -598,6 +603,7 @@ export async function generateDailyDigests(
             onUsage: (entry) => deps.db.recordLlmUsage(entry),
           });
   const notifier = deps.notifier ?? createWebhookNotifier(deps.config.webhooks);
+  const latestPrediction: StoredPrediction | null = deps.db.getLatestPrediction(dateStr);
 
   const results: DigestResult[] = [];
   for (const [bloggerId, list] of grouped.entries()) {
@@ -607,6 +613,15 @@ export async function generateDailyDigests(
     let markdown = "";
 
     if (options.mockAi || !llm) {
+      const crossLine = latestPrediction
+        ? `\n\n- 交叉对照基线(${latestPrediction.dateStr})：客观通过池 [${
+            latestPrediction.candidates
+              .filter((c) => c.passed)
+              .slice(0, 6)
+              .map((c) => `${c.name}(${c.lbc}板)`)
+              .join("、") || "无"
+          }]`
+        : "";
       markdown = [
         `### 当日要点汇总（Mock 模式，共 ${list.length} 条有效观点）`,
         "",
@@ -614,7 +629,7 @@ export async function generateDailyDigests(
           (v, i) =>
             `${i + 1}. **[${v.publishedAt || "-"}] 【${v.stance}】** ${v.summary}（[原文](${v.url})）`,
         ),
-      ].join("\n");
+      ].join("\n") + crossLine;
     } else {
       const messages = buildDailyDigestMessages({
         bloggerName,
@@ -623,6 +638,7 @@ export async function generateDailyDigests(
         playbook,
         marketContext,
         morning: Boolean(options.morning),
+        latestPrediction,
       });
       markdown = await llm.complete(messages, {
         maxTokens: 2400,
@@ -664,4 +680,178 @@ export async function generateDailyDigests(
   }
 
   return results;
+}
+
+export interface PredictionResult {
+  dateStr: string;
+  isTradingDay: boolean;
+  skippedReason?: string;
+  cycleStage: string;
+  passedCount: number;
+  rejectedCount: number;
+  filePath: string;
+  pushed: boolean;
+  markdown: string;
+}
+
+/**
+ * 盘后（约 17:30）独立运行：拉取收盘市场池 + 130日K线硬条件筛股 -> 推理次日候选与排雷 -> 落库并推送。
+ */
+export async function runEveningPrediction(
+  deps: {
+    config: AppConfig;
+    db: TrackerDB;
+    llmClient?: LlmClient | null;
+    notifier?: Notifier;
+  },
+  options: {
+    dateStr?: string;
+    now?: Date;
+    mockAi?: boolean;
+    push?: boolean;
+    llmSelector?: string;
+    onFailover?: (msg: string) => void;
+    screenResult?: ClosingScreenResult;
+  } = {},
+): Promise<PredictionResult> {
+  const now = options.now ?? new Date();
+  const dateStr = options.dateStr || getTodayDateString(now);
+
+  const screen =
+    options.screenResult ??
+    (await screenClosingMarket({
+      dateStr,
+      now,
+      marketConfig: deps.config.market,
+    }));
+
+  if (!screen.isTradingDay) {
+    return {
+      dateStr: screen.dateStr,
+      isTradingDay: false,
+      skippedReason: screen.reason || "非交易日，跳过盘后预测",
+      cycleStage: "",
+      passedCount: 0,
+      rejectedCount: 0,
+      filePath: "",
+      pushed: false,
+      markdown: "",
+    };
+  }
+
+  let playbook = "";
+  try {
+    const bloggers = loadBloggers(deps.config.paths.bloggersFile);
+    const pbPath = bloggers.find((b) => b.playbookFile)?.playbookFile;
+    playbook = readPlaybookText(pbPath) ?? "";
+  } catch {
+    playbook = "";
+  }
+
+  const lookbackCutoff = new Date(now.getTime() - 48 * 3_600_000);
+  const recentViewpoints = deps.db.getViewpointsSince(
+    lookbackCutoff.toISOString(),
+    formatBeijingTimestamp(lookbackCutoff),
+  );
+  const screenerPromptText = formatScreenerForPrompt(screen);
+
+  const llm =
+    deps.llmClient !== undefined
+      ? deps.llmClient
+      : options.mockAi
+        ? null
+        : createLlmPool(deps.config.llmPool, {
+            onFailover: options.onFailover,
+            onUsage: (entry) => deps.db.recordLlmUsage(entry),
+          });
+  const notifier = deps.notifier ?? createWebhookNotifier(deps.config.webhooks);
+
+  let markdown = "";
+  if (options.mockAi || !llm) {
+    const highList = screen.passedHighBoard
+      .slice(0, 4)
+      .map(
+        (c) =>
+          `- **${c.name}(${c.code})** ${c.lbc}板 | ${c.theme} | 流通${c.floatCapYi}亿 现价${c.price}元 换手${c.turnoverPct}%`,
+      );
+    const lowList = screen.passedLowBoard
+      .slice(0, 3)
+      .map(
+        (c) =>
+          `- **${c.name}(${c.code})** 首板 | ${c.theme} | 流通${c.floatCapYi}亿 现价${c.price}元 换手${c.turnoverPct}%`,
+      );
+    const rejList = screen.rejected
+      .slice(0, 4)
+      .map((c) => `- ${c.name}(${c.code}) ${c.lbc}板 -> ${c.rejectReasons.join("；")}`);
+    markdown = [
+      `### 📊 ${screen.dateStr} 收盘节点（Mock 模式）`,
+      `- ${screen.cycleHint}`,
+      "",
+      "### 🎯 明日 9:25 主选目标池（连板通过）",
+      ...(highList.length > 0 ? highList : ["- 无符合硬条件连板标的，控仓防守"]),
+      "",
+      "### 🧩 换手首板备选",
+      ...(lowList.length > 0 ? lowList : ["- 无"]),
+      "",
+      "### 🚫 量化排雷",
+      ...(rejList.length > 0 ? rejList : ["- 无"]),
+    ].join("\n");
+  } else {
+    const messages = buildPredictionMessages({
+      dateStr: screen.dateStr,
+      screenerPromptText,
+      playbook,
+      recentViewpoints,
+    });
+    markdown = await llm.complete(messages, {
+      maxTokens: 2000,
+      temperature: 0.25,
+      task: "digest",
+      selector: options.llmSelector,
+    });
+  }
+
+  deps.db.savePrediction(
+    {
+      dateStr: screen.dateStr,
+      cycleStage: screen.cycleHint,
+      marketSummary: screenerPromptText.slice(0, 1800),
+      candidates: screen.candidates,
+      markdown,
+    },
+    now,
+  );
+
+  const filePath = writePredictionMarkdown({
+    notesDir: deps.config.paths.notesDir,
+    dateStr: screen.dateStr,
+    cycleStage: screen.cycleHint,
+    markdown,
+  });
+
+  let pushed = false;
+  if (options.push && notifier.hasChannels()) {
+    const delivery = await notifier.send({
+      type: "digest",
+      bloggerName: "量化客观预测",
+      dateStr: screen.dateStr,
+      markdown,
+      title: `《客观盘后筛股与次日预测》(${screen.dateStr})`,
+    });
+    pushed = delivery.some((d) => d.ok);
+    if (pushed) {
+      deps.db.markPredictionPushed(screen.dateStr, now);
+    }
+  }
+
+  return {
+    dateStr: screen.dateStr,
+    isTradingDay: true,
+    cycleStage: screen.cycleHint,
+    passedCount: screen.passedHighBoard.length + screen.passedLowBoard.length,
+    rejectedCount: screen.rejected.length,
+    filePath,
+    pushed,
+    markdown,
+  };
 }

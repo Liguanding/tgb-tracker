@@ -186,6 +186,36 @@ export function writeDailyDigestMarkdown(params: {
 }
 
 /**
+ * 将盘后系统独立客观筛股与次日预测写入 notes/predictions/YYYY-MM-DD-predict.md（随 3 天清理策略自动轮转）。
+ */
+export function writePredictionMarkdown(params: {
+  notesDir: string;
+  dateStr: string;
+  cycleStage: string;
+  markdown: string;
+}): string {
+  const dir = join(params.notesDir, "predictions");
+  mkdirSync(dir, { recursive: true });
+
+  const filePath = join(dir, `${params.dateStr}-predict.md`);
+  const content = [
+    "---",
+    `date: ${params.dateStr}`,
+    `cycle_stage: "${params.cycleStage.replaceAll('"', '\\"')}"`,
+    "tags: [客观预测, 盘后筛股]",
+    "---",
+    "",
+    `# 客观盘后筛股与次日预测 · ${params.dateStr}`,
+    "",
+    params.markdown.trim(),
+    "",
+  ].join("\n");
+
+  writeFileSync(filePath, content, "utf8");
+  return filePath;
+}
+
+/**
  * 清理 notesDir 下超过 retentionDays 天的按日 Markdown 归档文件（按文件名前缀 YYYY-MM-DD 判断）。
  */
 export function pruneOldNoteFiles(

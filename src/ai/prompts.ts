@@ -1,5 +1,5 @@
 import type { CollectedItem } from "../collector/tgb.ts";
-import type { StoredViewpoint } from "../db.ts";
+import type { StoredPrediction, StoredViewpoint } from "../db.ts";
 import type { ChatMessage } from "./client.ts";
 
 const KIND_LABELS = {
@@ -253,20 +253,25 @@ export function buildDailyDigestMessages(params: {
   playbook?: string;
   marketContext?: string;
   morning?: boolean;
+  latestPrediction?: StoredPrediction | null;
 }): ChatMessage[] {
   const playbookPart = params.playbook?.trim()
-    ? `\n\n【博主交易体系画像】\n${params.playbook.trim()}`
+    ? `\n\n【博主交易体系画像】\n${params.playbook.trim().slice(0, 1800)}`
+    : "";
+
+  const crossCheckLine = params.latestPrediction
+    ? `\n5. **🔍 交叉对照验证（客观预测 vs 博主实盘，对照 ${params.latestPrediction.dateStr} 盘后预测）**：对比①「周期判断」一致或分歧；②「共振标的」（客观筛股池与博主点名重合，重点看竞价确认）；③「分歧与盲区」（客观通过但博主未提 / 博主点名但客观池触发市值/股价/老高标剔除，给出今早取舍纪律）。`
     : "";
 
   const system = params.morning
-    ? `你是一名 A 股短线实战策略编辑。现在是**${params.dateStr} 早盘开盘前（约 09:00）**，请结合博主战法体系与客观盘面数据，将他前一晚至今晨的全部发言整理为一份开盘即用的《今日早盘执行策略单》。${playbookPart}
+    ? `你是一名 A 股短线实战策略编辑。现在是**${params.dateStr} 早盘开盘前（约 08:55）**，请结合博主战法体系与客观盘面数据，将他前一晚至今晨的全部发言整理为一份开盘即用的《今日早盘执行策略单》（总篇幅控制在 2400 字以内，确保推送卡片完整展示）。${playbookPart}
 
 输出使用 Markdown，必须严格按【已发生复盘】与【今日早盘操作预案】两大块拆开（拒绝空话，全部落实到具体股票与数字条件）：
 1. **🔄 昨日/近期复盘操作与周期校准**（汇总博主前日/昨日已做的买卖/止损/持仓处理、关键反思，并对照客观涨跌停/封板率/连板溢价/首阴节点校验判断）
 2. **🎯 今日早盘操作预案 — 9:25 竞价锚定与情绪验证表**（列出 3~6 只关键锚定标、各自超预期/不及预期标准，以及情绪验证通过/否决阈值）
 3. **🎯 今日早盘操作预案 — 重点标的一对一执行策略**（逐只列出今日开盘拟操作/持仓待处理标的：板块与地位、怎么算超预期、具体买点与仓位、放弃/止损/兑现条件）
-4. **🎯 今日早盘操作预案 — 今日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）
-5. **一致性评估与观点时间线**
+4. **🎯 今日早盘操作预案 — 今日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）${crossCheckLine}
+${params.latestPrediction ? "6" : "5"}. **一致性评估与观点时间线**
 
 忠实于原始观点与客观数据，不编造未出现的信息，不给出投资收益承诺。`
     : `你是一名 A 股短线实战策略编辑。请结合博主战法体系与客观盘面数据，将他当天全部分散发言整理为一份可直接对照操盘的《次日早盘执行策略单》。${playbookPart}
@@ -275,8 +280,8 @@ export function buildDailyDigestMessages(params: {
 1. **🔄 今日复盘操作与周期校准**（汇总博主当天已做的买卖/止损/持仓处理、关键经验反思，并对照客观涨跌停/封板率/连板溢价/首阴节点校验判断）
 2. **🎯 次日早盘操作预案 — 9:25 竞价锚定与情绪验证表**（列出 3~6 只关键锚定标、各自超预期/不及预期标准，以及情绪验证通过/否决阈值）
 3. **🎯 次日早盘操作预案 — 重点标的一对一执行策略**（逐只列出次日拟操作/待处理标的：板块与地位、怎么算超预期、具体买点与仓位、放弃/止损/兑现条件）
-4. **🎯 次日早盘操作预案 — 明日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）
-5. **一致性评估与观点时间线**
+4. **🎯 次日早盘操作预案 — 明日 A/B 操盘纪律与禁区**（可出手方案 vs 必须空仓防守条件 + 明确点名的禁区风险股）${crossCheckLine}
+${params.latestPrediction ? "6" : "5"}. **一致性评估与观点时间线**
 
 忠实于原始观点与客观数据，不编造未出现的信息，不给出投资收益承诺。`;
 
@@ -307,7 +312,33 @@ export function buildDailyDigestMessages(params: {
     ? `【客观 A 股情绪与节点数据】\n${params.marketContext.trim()}\n\n---\n\n`
     : "";
 
-  const user = `${marketBlock}博主：${params.bloggerName}
+  const predictionBlock = params.latestPrediction
+    ? (() => {
+        const p = params.latestPrediction;
+        const passedList = p.candidates
+          .filter((c) => c.passed)
+          .slice(0, 8)
+          .map((c) => `${c.name}(${c.code}) ${c.lbc}板/${c.theme}/流通${c.floatCapYi}亿/换手${c.turnoverPct}%`)
+          .join("；");
+        const rejectedList = p.candidates
+          .filter((c) => !c.passed)
+          .slice(0, 5)
+          .map((c) => `${c.name}(${c.lbc}板:${c.rejectReasons.join(",")})`)
+          .join("；");
+        return `【系统昨日独立客观预测记录（${p.dateStr}，供交叉对照验证）】
+- 客观周期判定：${p.cycleStage || "-"}
+- 客观筛股通过池：${passedList || "无"}
+- 客观硬规则剔除样本：${rejectedList || "无"}
+- 客观推演正文节选：
+${p.markdown.slice(0, 900)}
+
+---
+
+`;
+      })()
+    : "";
+
+  const user = `${marketBlock}${predictionBlock}博主：${params.bloggerName}
 日期：${params.dateStr}
 有效观点共 ${params.viewpoints.length} 条：
 
@@ -316,5 +347,49 @@ ${lines.join("\n\n")}`;
   return [
     { role: "system", content: system },
     { role: "user", content: user },
+  ];
+}
+
+/**
+ * 盘后系统独立客观选股与次日预测 Prompt（不依赖博主晚间发文，独立完成量化过滤与竞价剧本推演）。
+ */
+export function buildPredictionMessages(params: {
+  dateStr: string;
+  screenerPromptText: string;
+  playbook?: string;
+  recentViewpoints?: StoredViewpoint[];
+}): ChatMessage[] {
+  const playbookPart = params.playbook?.trim()
+    ? `\n\n必须严格遵循以下战法体系与筛选纪律：\n${params.playbook.trim().slice(0, 1800)}`
+    : "";
+
+  const system = `你是一名独立运行的 A 股短线量化复盘与次日选股系统。现在是 ${params.dateStr} 收盘后，博主尚未发布（或无需参考）晚间复盘，你需要仅依据客观收盘数据与战法硬条件，独立给出明日可执行的《客观盘后筛股与次日预测》。${playbookPart}
+
+硬约束：
+- **严禁编造数据或推荐被“硬条件剔除”的标的做买入推荐**！只能从【硬条件通过】池中选择主选与备选标的。
+- 若连板通过池为空或当日属于高风险冰点/出清期，必须诚实提示降低预期或仅保留 1~2 只换手首板/低吸观察标。
+- 总篇幅务必精炼，严格控制在 **2000 字以内**（确保钉钉/企业微信卡片完整展示不截断）。
+
+请严格按以下 Markdown 结构输出：
+1. **📊 今日收盘节点与明日情绪推演**（给出节点定性、核心指标、明日预期仓位上限及龙头首阴/断板博弈窗口判断）
+2. **🎯 明日 9:25 主选目标池（2~4 只）**（每只列明：代码、连板、题材、流通市值/换手、核心入选逻辑、**明日 9:25 竞价锚定与买点条件**、**核按钮/不及预期放弃线**）
+3. **🧩 换手低位 / 1进2 备选（1~2 只）**（如通过池无合适标的则说明空仓观望理由）
+4. **🚫 量化排雷禁区点名**（点名 2~4 只市场关注度高但被硬条件剔除的高危股及具体踩雷原因：如>150亿、>30元、近6月>=5板老高标、缩量一字/烂板、偏离预警）
+5. **⚖️ 明日早盘 A/B 执行纪律**（A 方案主动出手条件 vs B 方案防守空仓条件）`;
+
+  const refBlock =
+    params.recentViewpoints && params.recentViewpoints.length > 0
+      ? `\n\n【辅助参考：博主最近 1~2 日持仓/周期背景（仅作参考，不得覆盖今日客观硬条件）】\n${params.recentViewpoints
+          .slice(-4)
+          .map(
+            (v) =>
+              `- [${v.publishedAt}] ${v.cycleStage || "-"} | 标的:${v.mentionedStocks.join("、") || "-"} | ${v.summary}`,
+          )
+          .join("\n")}`
+      : "";
+
+  return [
+    { role: "system", content: system },
+    { role: "user", content: `${params.screenerPromptText}${refBlock}` },
   ];
 }

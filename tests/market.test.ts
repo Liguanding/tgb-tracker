@@ -8,6 +8,7 @@ import {
   summarizeMarketDays,
   type RawMarketDay,
 } from "../src/market/review.ts";
+import { computePriorMaxBoard, evaluateHardRules, type KLineBar } from "../src/market/screener.ts";
 
 const tempDirs: string[] = [];
 
@@ -85,5 +86,58 @@ describe("Market Context Engine (review.mjs compatible)", () => {
 
     const loaded = loadCachedMarketDays([dirA, dirB]);
     expect(loaded.map((d) => d.date)).toEqual(["2026-12-03", "2026-12-04"]);
+  });
+
+  test("evaluateHardRules filters cap>150, price>30, prior>=5 boards, one-word, and extreme deviation", () => {
+    const good = evaluateHardRules({
+      code: "000521",
+      name: "长虹美菱",
+      lbc: 3,
+      price: 6.07,
+      floatCapYi: 53.1,
+      turnoverPct: 9.16,
+      boardType: "换手板",
+      zbc: 0,
+      sixMonthMaxBoard: 2,
+      dev10Pct: 24,
+      dev30Pct: 30,
+    });
+    expect(good.passed).toBe(true);
+    expect(good.rejectReasons).toEqual([]);
+
+    const bad = evaluateHardRules({
+      code: "002268",
+      name: "老高标大盘",
+      lbc: 2,
+      price: 35.5,
+      floatCapYi: 172.9,
+      turnoverPct: 19.2,
+      boardType: "一字板",
+      zbc: 3,
+      sixMonthMaxBoard: 6,
+      dev10Pct: 105,
+      dev30Pct: 120,
+    });
+    expect(bad.passed).toBe(false);
+    expect(bad.rejectReasons.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test("computePriorMaxBoard ignores active streak and flags prior >=5 limit-up cycle", () => {
+    const bars: KLineBar[] = [{ date: "2026-10-01", open: 10, close: 10, high: 10, low: 9.8, volume: 100 }];
+    let px = 10;
+    // 5 consecutive limit-up days earlier
+    for (let i = 1; i <= 5; i++) {
+      px = Number((px * 1.1).toFixed(2));
+      bars.push({ date: `2026-10-0${i + 1}`, open: px, close: px, high: px, low: px, volume: 100 });
+    }
+    // Pullback day breaks streak
+    px = Number((px * 0.95).toFixed(2));
+    bars.push({ date: "2026-10-10", open: px, close: px, high: px * 1.01, low: px * 0.98, volume: 100 });
+    // Active 2-board streak
+    for (let i = 1; i <= 2; i++) {
+      px = Number((px * 1.1).toFixed(2));
+      bars.push({ date: `2026-12-0${i}`, open: px, close: px, high: px, low: px, volume: 100 });
+    }
+    expect(computePriorMaxBoard(bars, "000001")).toBe(5);
   });
 });

@@ -22,7 +22,7 @@ import {
 import { TrackerDB, type PruneResult } from "./db.ts";
 import { loadMarketContext, pruneOldMarketFiles } from "./market/review.ts";
 import { createWebhookNotifier } from "./notify/index.ts";
-import { generateDailyDigests, runOnce } from "./pipeline.ts";
+import { generateDailyDigests, runEveningPrediction, runOnce } from "./pipeline.ts";
 
 function formatClock(date: Date = new Date()): string {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -563,11 +563,12 @@ function createCli(): Command {
                   p.deletedSeenItems +
                   p.deletedLlmUsage +
                   p.deletedAlerts +
+                  p.deletedPredictions +
                   p.deletedNotes;
                 if (prunedTotal > 0) {
                   console.log(
                     pc.dim(
-                      `[${formatClock()}] 自动清理>${config.retentionDays}天数据: 观点 ${p.deletedViewpoints} | 已读 ${p.deletedSeenItems} | 用量 ${p.deletedLlmUsage} | 笔记 ${p.deletedNotes}`,
+                      `[${formatClock()}] 自动清理>${config.retentionDays}天数据: 观点 ${p.deletedViewpoints} | 已读 ${p.deletedSeenItems} | 预测 ${p.deletedPredictions} | 用量 ${p.deletedLlmUsage} | 笔记 ${p.deletedNotes}`,
                     ),
                   );
                 }
@@ -657,6 +658,54 @@ function createCli(): Command {
                 (r.pushed ? " [已推送]" : ""),
             );
           }
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+  program
+    .command("predict")
+    .description("盘后独立拉取收盘数据与K线硬规则筛股，生成次日客观预测与目标池")
+    .option("--date <YYYY-MM-DD>", "指定目标交易日（默认今天）")
+    .option("--llm-pool <path>", "指定 llm-pool.json 路径")
+    .option("--llm <selector>", "手动指定使用的模型节点（ID / 标签 / 模型名）")
+    .option("--mock-ai", "使用离线模板代替大模型生成")
+    .option("--push", "生成后同步推送到已配置的 Webhook")
+    .action(
+      async (opts: {
+        date?: string;
+        llmPool?: string;
+        llm?: string;
+        mockAi?: boolean;
+        push?: boolean;
+      }) => {
+        const config = loadAppConfig({ llmPoolFile: opts.llmPool });
+        const db = new TrackerDB(config.paths.dbPath);
+
+        try {
+          const res = await runEveningPrediction(
+            { config, db },
+            {
+              dateStr: opts.date,
+              mockAi: Boolean(opts.mockAi),
+              push: Boolean(opts.push),
+              llmSelector: opts.llm,
+              onFailover: (msg) => console.warn(pc.yellow(msg)),
+            },
+          );
+          if (!res.isTradingDay) {
+            console.log(pc.yellow(`跳过预测：${res.skippedReason || `${res.dateStr} 非交易日`}`));
+            return;
+          }
+          if (config.retentionDays > 0) {
+            runRetentionPrune(db, config);
+          }
+          console.log(
+            pc.green(
+              `✓ 已生成 ${res.dateStr} 盘后客观预测（通过 ${res.passedCount} 只 / 剔除 ${res.rejectedCount} 只）-> ${res.filePath}`,
+            ) + (res.pushed ? " [已推送]" : ""),
+          );
         } finally {
           db.close();
         }
@@ -798,7 +847,7 @@ function createCli(): Command {
       const afterBytes = getSqliteTotalBytes(config.paths.dbPath);
       console.log(pc.bold(`=== 数据清理完成（仅保留最近 ${days} 天，截止 ${res.cutoffBeijing}）===`));
       console.log(
-        `删除记录: 观点 ${res.deletedViewpoints} | 已读 ${res.deletedSeenItems} | Token用量 ${res.deletedLlmUsage} | 告警 ${res.deletedAlerts} | 笔记文件 ${res.deletedNotes} | 盘面缓存 ${res.deletedMarket}`,
+        `删除记录: 观点 ${res.deletedViewpoints} | 已读 ${res.deletedSeenItems} | 预测 ${res.deletedPredictions} | Token用量 ${res.deletedLlmUsage} | 告警 ${res.deletedAlerts} | 笔记文件 ${res.deletedNotes} | 盘面缓存 ${res.deletedMarket}`,
       );
       console.log(
         `SQLite 占用（含 WAL）: ${formatBytes(beforeBytes)} -> ${pc.green(formatBytes(afterBytes))}${res.vacuumed ? " (已 VACUUM 压缩)" : ""}`,

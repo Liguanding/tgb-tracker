@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { LlmUsageEvent } from "./ai/pool.ts";
-import { formatBeijingTimestamp, type SignalLevel } from "./config.ts";
+import { formatBeijingTimestamp, getTodayDateString, type SignalLevel } from "./config.ts";
 
 export type ItemKind = "post" | "author_reply" | "cross_reply";
 export type ViewpointStance = "看多" | "看空" | "观望" | "纠偏" | "中性";
@@ -121,6 +121,39 @@ export interface UsageStatsSummary {
   pushedCount: number;
 }
 
+export interface ScreenedCandidate {
+  code: string;
+  name: string;
+  lbc: number;
+  price: number;
+  floatCapYi: number;
+  amountYi: number;
+  turnoverPct: number;
+  theme: string;
+  boardType: string;
+  firstTime: string;
+  lastTime: string;
+  zbc: number;
+  sixMonthMaxBoard: number;
+  sixMonthHad5Plus: boolean;
+  dev10Pct: number | null;
+  dev30Pct: number | null;
+  passed: boolean;
+  rejectReasons: string[];
+  bucket: "high_board" | "low_board" | "other";
+  notes?: string[];
+}
+
+export interface StoredPrediction {
+  dateStr: string;
+  cycleStage: string;
+  marketSummary: string;
+  candidates: ScreenedCandidate[];
+  markdown: string;
+  pushedAt: string | null;
+  createdAt: string;
+}
+
 export interface PruneResult {
   cutoffIso: string;
   cutoffBeijing: string;
@@ -128,6 +161,7 @@ export interface PruneResult {
   deletedSeenItems: number;
   deletedLlmUsage: number;
   deletedAlerts: number;
+  deletedPredictions: number;
   vacuumed: boolean;
 }
 
@@ -329,6 +363,19 @@ export class TrackerDB {
 
       CREATE INDEX IF NOT EXISTS idx_llm_usage_created_at
         ON llm_usage(created_at);
+
+      CREATE TABLE IF NOT EXISTS predictions (
+        date_str TEXT PRIMARY KEY,
+        cycle_stage TEXT NOT NULL DEFAULT '',
+        market_summary TEXT NOT NULL DEFAULT '',
+        candidates TEXT NOT NULL DEFAULT '[]',
+        markdown TEXT NOT NULL DEFAULT '',
+        pushed_at TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_predictions_created_at
+        ON predictions(created_at);
     `);
 
     const cols = this.db.query("PRAGMA table_info(viewpoints)").all() as Array<{ name: string }>;
@@ -374,6 +421,7 @@ export class TrackerDB {
     const cutoffDate = new Date(now.getTime() - Math.max(0, retentionDays) * 86_400_000);
     const cutoffIso = cutoffDate.toISOString();
     const cutoffBeijing = formatBeijingTimestamp(cutoffDate);
+    const cutoffDateStr = getTodayDateString(cutoffDate);
 
     if (retentionDays <= 0) {
       return {
@@ -383,6 +431,7 @@ export class TrackerDB {
         deletedSeenItems: 0,
         deletedLlmUsage: 0,
         deletedAlerts: 0,
+        deletedPredictions: 0,
         vacuumed: false,
       };
     }
@@ -395,17 +444,22 @@ export class TrackerDB {
     );
     const delUsage = this.db.query("DELETE FROM llm_usage WHERE created_at < ?1");
     const delAlerts = this.db.query("DELETE FROM alerts WHERE last_sent_at < ?1");
+    const delPredictions = this.db.query(
+      "DELETE FROM predictions WHERE created_at < ?1 OR (date_str != '' AND date_str < ?2)",
+    );
 
     const counts = this.db.transaction(() => {
       const r1 = delViewpoints.run(cutoffIso, cutoffBeijing);
       const r2 = delSeen.run(cutoffIso, cutoffBeijing);
       const r3 = delUsage.run(cutoffIso);
       const r4 = delAlerts.run(cutoffIso);
+      const r5 = delPredictions.run(cutoffIso, cutoffDateStr);
       return {
         deletedViewpoints: r1.changes,
         deletedSeenItems: r2.changes,
         deletedLlmUsage: r3.changes,
         deletedAlerts: r4.changes,
+        deletedPredictions: r5.changes,
       };
     })();
 
@@ -414,7 +468,8 @@ export class TrackerDB {
       counts.deletedViewpoints +
       counts.deletedSeenItems +
       counts.deletedLlmUsage +
-      counts.deletedAlerts;
+      counts.deletedAlerts +
+      counts.deletedPredictions;
 
     if (!this.isMemory) {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -734,5 +789,78 @@ export class TrackerDB {
          ON CONFLICT(alert_key) DO UPDATE SET last_sent_at = excluded.last_sent_at`,
       )
       .run(alertKey, now.toISOString());
+  }
+
+  savePrediction(
+    input: {
+      dateStr: string;
+      cycleStage: string;
+      marketSummary: string;
+      candidates: ScreenedCandidate[];
+      markdown: string;
+      pushedAt?: string | null;
+    },
+    now: Date = new Date(),
+  ): void {
+    this.db
+      .query(
+        `INSERT INTO predictions (
+           date_str, cycle_stage, market_summary, candidates, markdown, pushed_at, created_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(date_str) DO UPDATE SET
+           cycle_stage = excluded.cycle_stage,
+           market_summary = excluded.market_summary,
+           candidates = excluded.candidates,
+           markdown = excluded.markdown,
+           pushed_at = COALESCE(excluded.pushed_at, predictions.pushed_at),
+           created_at = excluded.created_at`,
+      )
+      .run(
+        input.dateStr,
+        input.cycleStage,
+        input.marketSummary,
+        JSON.stringify(input.candidates),
+        input.markdown,
+        input.pushedAt ?? null,
+        now.toISOString(),
+      );
+  }
+
+  markPredictionPushed(dateStr: string, now: Date = new Date()): void {
+    this.db
+      .query("UPDATE predictions SET pushed_at = ?2 WHERE date_str = ?1")
+      .run(dateStr, now.toISOString());
+  }
+
+  getPredictionByDate(dateStr: string): StoredPrediction | null {
+    const row = this.db
+      .query("SELECT * FROM predictions WHERE date_str = ?1")
+      .get(dateStr) as Record<string, unknown> | null;
+    return row ? this.mapPredictionRow(row) : null;
+  }
+
+  getLatestPrediction(beforeDateStr?: string): StoredPrediction | null {
+    const row = beforeDateStr
+      ? (this.db
+          .query("SELECT * FROM predictions WHERE date_str <= ?1 ORDER BY date_str DESC LIMIT 1")
+          .get(beforeDateStr) as Record<string, unknown> | null)
+      : (this.db
+          .query("SELECT * FROM predictions ORDER BY date_str DESC LIMIT 1")
+          .get() as Record<string, unknown> | null);
+    return row ? this.mapPredictionRow(row) : null;
+  }
+
+  private mapPredictionRow(row: Record<string, unknown>): StoredPrediction {
+    return {
+      dateStr: String(row.date_str ?? ""),
+      cycleStage: String(row.cycle_stage ?? ""),
+      marketSummary: String(row.market_summary ?? ""),
+      candidates: safeJsonTypedArray<ScreenedCandidate>(
+        typeof row.candidates === "string" ? row.candidates : undefined,
+      ),
+      markdown: String(row.markdown ?? ""),
+      pushedAt: row.pushed_at ? String(row.pushed_at) : null,
+      createdAt: String(row.created_at ?? ""),
+    };
   }
 }
