@@ -1,9 +1,9 @@
 name: TGB Morning Strategy
 
 on:
-  schedule:
-    # 交易日（周一至周五）北京时间 08:50 触发，留出 GitHub Cron 延迟余量，确保 09:00 前后、09:15 竞价前收到《今日早盘执行策略》
-    - cron: "50 0 * * 1-5"
+  # 定时触发已交由 cron-job.org (工作日 08:55 UTC+8) 准点调用 workflow_dispatch
+  # schedule:
+  #   - cron: "50 0 * * 1-5"
   workflow_dispatch:
     inputs:
       date:

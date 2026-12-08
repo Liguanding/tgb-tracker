@@ -1,11 +1,10 @@
 name: TGB Tracker Poll
 
 on:
-  schedule:
-    # 交易日盘中 09:00-15:59 (北京时间 UTC+8) 错峰每 15 分钟一次（避开整刻钟拥堵）
-    - cron: "7,22,37,52 1-7 * * 1-5"
-    # 每日晚间复盘与次日计划高峰 18:00-23:59 (北京时间 UTC+8) 错峰每 15 分钟一次
-    - cron: "7,22,37,52 10-15 * * *"
+  # 定时触发已交由 cron-job.org 准点调用 workflow_dispatch，避免 GitHub 内置 Cron 延迟/重复触发
+  # schedule:
+  #   - cron: "7,22,37,52 1-7 * * 1-5"
+  #   - cron: "7,22,37,52 10-15 * * *"
   workflow_dispatch:
     inputs:
       mode:
