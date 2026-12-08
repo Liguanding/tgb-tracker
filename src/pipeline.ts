@@ -748,11 +748,6 @@ export async function runEveningPrediction(
     playbook = "";
   }
 
-  const lookbackCutoff = new Date(now.getTime() - 48 * 3_600_000);
-  const recentViewpoints = deps.db.getViewpointsSince(
-    lookbackCutoff.toISOString(),
-    formatBeijingTimestamp(lookbackCutoff),
-  );
   const screenerPromptText = formatScreenerForPrompt(screen);
 
   const llm =
@@ -801,13 +796,13 @@ export async function runEveningPrediction(
       dateStr: screen.dateStr,
       screenerPromptText,
       playbook,
-      recentViewpoints,
     });
     markdown = await llm.complete(messages, {
-      maxTokens: 2000,
-      temperature: 0.25,
+      maxTokens: 4096,
+      temperature: 0.2,
       task: "digest",
       selector: options.llmSelector,
+      disableThinking: true,
     });
   }
 

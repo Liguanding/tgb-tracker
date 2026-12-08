@@ -10,6 +10,7 @@ export interface LlmCompleteOptions {
   temperature?: number;
   task?: LlmTaskType;
   selector?: string;
+  disableThinking?: boolean;
 }
 
 export interface LlmUsage {
@@ -240,6 +241,7 @@ export async function callSingleLlmWithUsage(
           temperature,
           system: systemParts.join("\n\n") || undefined,
           messages: chatMessages,
+          ...(options.disableThinking ? { thinking: { type: "disabled" } } : {}),
         }),
       });
     } catch (err) {
@@ -258,6 +260,7 @@ export async function callSingleLlmWithUsage(
     }
 
     let data: {
+      stop_reason?: string;
       content?: Array<{ type?: string; text?: string }>;
       usage?: { input_tokens?: number; output_tokens?: number };
     };
@@ -279,6 +282,17 @@ export async function callSingleLlmWithUsage(
       throw new LlmHttpError(`Anthropic 接口返回空内容: ${rawText.slice(0, 300)}`, {
         status: response.status,
         code: "empty_response",
+        rawBody: rawText,
+      });
+    }
+    if (
+      data.stop_reason === "max_tokens" &&
+      !(data.content || []).some((b) => b.type === "thinking") &&
+      /^(We need\b|我们需要回答|Let'?s\b)/i.test(text.trim())
+    ) {
+      throw new LlmHttpError("Anthropic 输出被 max_tokens 截断且疑似返回原始思考过程", {
+        status: response.status,
+        code: "transient",
         rawBody: rawText,
       });
     }

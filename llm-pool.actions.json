@@ -46,7 +46,7 @@
       "model": "deepseek-v4.1-flash",
       "priority": 1,
       "weight": 10,
-      "timeoutMs": 60000,
+      "timeoutMs": 90000,
       "enabled": true,
       "tags": [
         "fast",

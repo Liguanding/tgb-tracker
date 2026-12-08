@@ -1,6 +1,6 @@
 import { getTodayDateString, type MarketConfig } from "../config.ts";
 import type { ScreenedCandidate } from "../db.ts";
-import { loadCachedMarketDays, formatMarketContextForPrompt, summarizeMarketDays } from "./review.ts";
+import { loadCachedMarketDays, summarizeMarketDays } from "./review.ts";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
@@ -44,6 +44,7 @@ export interface ClosingMarketStats {
   zbCount: number;
   sealRatePct: number;
   maxLbc: number;
+  maxLbcNames?: string[];
   topThemes: Array<{ theme: string; count: number }>;
   yesterdayPremiumPct: number | null;
 }
@@ -376,6 +377,20 @@ async function mapWithConcurrency<T, R>(
   return out;
 }
 
+function inferPositionCap(stats: ClosingMarketStats): string {
+  const { sealRatePct, ztCount, dtCount, maxLbc } = stats;
+  if (dtCount >= 20 || sealRatePct < 60) {
+    return "≤ 2成（冰点/强分歧防守）";
+  }
+  if (maxLbc >= 6 && ztCount >= 60 && sealRatePct >= 75 && dtCount <= 5) {
+    return "5成（高度破局主升确认）";
+  }
+  if (maxLbc <= 4) {
+    return "3~4成，单票 ≤ 1.5成（高度未破4板压制，不因普涨追高）";
+  }
+  return "3~4成（分化轮动控仓）";
+}
+
 function inferCycleHint(stats: ClosingMarketStats): string {
   const { sealRatePct, upCount, downCount, ztCount, dtCount, maxLbc, yesterdayPremiumPct } = stats;
   const hasBreadth = upCount + downCount > 0;
@@ -476,6 +491,12 @@ export async function screenClosingMarket(options: {
     .slice(0, 6)
     .map(([theme, count]) => ({ theme, count }));
 
+  const nonStZt = ztPool.filter((r) => !/ST/i.test(String(r.n || "")));
+  const maxLbcNames = nonStZt
+    .filter((r) => Number(r.lbc || 1) === maxLbc && maxLbc > 0)
+    .slice(0, 4)
+    .map((r) => `${String(r.n || "")}(${String(r.c || "")})`);
+
   const marketStats: ClosingMarketStats = {
     dateStr,
     upCount: snapshot.upCount,
@@ -486,13 +507,13 @@ export async function screenClosingMarket(options: {
     zbCount,
     sealRatePct,
     maxLbc,
+    maxLbcNames,
     topThemes,
     yesterdayPremiumPct,
   };
   const cycleHint = inferCycleHint(marketStats);
 
   // 组装待深度 K 线体检的候选池：所有非 ST 连板(>=2板) + 符合初步市值股价门槛的换手首板 Top 10
-  const nonStZt = ztPool.filter((r) => !/ST/i.test(String(r.n || "")));
   const multiBoards = nonStZt
     .filter((r) => Number(r.lbc || 1) >= 2)
     .sort((a, b) => Number(b.lbc || 0) - Number(a.lbc || 0) || Number(b.amount || 0) - Number(a.amount || 0))
@@ -580,16 +601,30 @@ export async function screenClosingMarket(options: {
     };
   });
 
-  const sortPassed = (a: ScreenedCandidate, b: ScreenedCandidate) => {
+  const topThemeSet = new Set(marketStats.topThemes.map((t) => t.theme));
+  const sortHighBoard = (a: ScreenedCandidate, b: ScreenedCandidate) => {
     const aMain = isMainBoard(a.code) ? 0 : 1;
     const bMain = isMainBoard(b.code) ? 0 : 1;
     if (aMain !== bMain) return aMain - bMain;
     if (a.lbc !== b.lbc) return b.lbc - a.lbc;
+    const aBreak = a.zbc === 0 ? 0 : 1;
+    const bBreak = b.zbc === 0 ? 0 : 1;
+    if (aBreak !== bBreak) return aBreak - bBreak;
+    const aHot = topThemeSet.has(a.theme) ? 0 : 1;
+    const bHot = topThemeSet.has(b.theme) ? 0 : 1;
+    if (aHot !== bHot) return aHot - bHot;
     return Math.abs(a.floatCapYi - 50) - Math.abs(b.floatCapYi - 50);
   };
+  const sortLowBoard = (a: ScreenedCandidate, b: ScreenedCandidate) => {
+    const aHot = topThemeSet.has(a.theme) ? 0 : 1;
+    const bHot = topThemeSet.has(b.theme) ? 0 : 1;
+    if (aHot !== bHot) return aHot - bHot;
+    if (a.zbc !== b.zbc) return a.zbc - b.zbc;
+    return b.amountYi - a.amountYi;
+  };
 
-  const passedHighBoard = candidates.filter((c) => c.passed && c.bucket === "high_board").sort(sortPassed);
-  const passedLowBoard = candidates.filter((c) => c.passed && c.bucket === "low_board").sort(sortPassed);
+  const passedHighBoard = candidates.filter((c) => c.passed && c.bucket === "high_board").sort(sortHighBoard);
+  const passedLowBoard = candidates.filter((c) => c.passed && c.bucket === "low_board").sort(sortLowBoard);
   const rejected = candidates.filter((c) => !c.passed).sort((a, b) => b.lbc - a.lbc || b.amountYi - a.amountYi);
 
   let marketContext = "";
@@ -597,7 +632,15 @@ export async function screenClosingMarket(options: {
     try {
       const days = loadCachedMarketDays([options.marketConfig.historyDir, options.marketConfig.localCacheDir]);
       if (days.length > 0) {
-        marketContext = formatMarketContextForPrompt(summarizeMarketDays(days), options.marketConfig.windowDays);
+        marketContext = summarizeMarketDays(days)
+          .slice(-3)
+          .map((d) => {
+            const rateStr = d.sealRate !== null ? `${Math.round(d.sealRate * 100)}%` : "-";
+            const premStr = d.premium !== null ? `${(d.premium * 100).toFixed(2)}%` : "-";
+            const downCnt = d.downCount ?? d.down.length;
+            return `- ${d.date}: 涨停${d.up.length} 跌停${downCnt} 封板${rateStr} 最高${d.high}板 昨连板溢价${premStr}`;
+          })
+          .join("\n");
       }
     } catch {
       marketContext = "";
@@ -627,27 +670,32 @@ export function formatScreenerForPrompt(result: ClosingScreenResult): string {
   const formatItem = (c: ScreenedCandidate) => {
     const devText = c.dev10Pct !== null ? `10日偏离${c.dev10Pct}%` : "偏离未知";
     const status = c.passed ? `通过[${c.notes?.join(";") || "合规"}]` : `剔除[${c.rejectReasons.join("; ")}]`;
-    return `- ${c.name}(${c.code}) ${c.lbc}板 | ${c.theme} | 现价${c.price}元 流通${c.floatCapYi}亿 成交${c.amountYi}亿 换手${c.turnoverPct}% | ${c.boardType}(首封${c.firstTime || "-"}/炸${c.zbc}次) | 前序6月最高${c.sixMonthMaxBoard}板 ${devText} -> ${status}`;
+    return `- ${c.name}(${c.code}) ${c.lbc}板(明日${c.lbc}进${c.lbc + 1}) | ${c.theme} | 现价${c.price}元 流通${c.floatCapYi}亿 成交${c.amountYi}亿 换手${c.turnoverPct}% | ${c.boardType}(首封${c.firstTime || "-"}/炸${c.zbc}次) | 前序6月最高${c.sixMonthMaxBoard}板 ${devText} -> ${status}`;
   };
+
+  const maxBoardDesc =
+    s.maxLbcNames && s.maxLbcNames.length > 0 ? s.maxLbcNames.join("、") : "见下表";
 
   const blocks = [
     `【${s.dateStr} 收盘客观市场数据】`,
     `- 情绪判据：${result.cycleHint}`,
+    `- 今日真实最高连板：${s.maxLbc}板（${maxBoardDesc}）`,
+    `- 量化仓位上限：${inferPositionCap(s)}`,
     `- 成交额：${s.turnoverYi > 0 ? `${s.turnoverYi}亿` : "未知"} | 涨停 ${s.ztCount} 家 | 炸板 ${s.zbCount} 家 | 封板率 ${s.sealRatePct}% | 跌停 ${s.dtCount} 家`,
     `- 涨停题材分布 TOP6：${themesText}`,
     "",
-    `【硬条件通过 · 连板中位梯队（共 ${result.passedHighBoard.length} 只）】`,
-    ...(result.passedHighBoard.length > 0 ? result.passedHighBoard.slice(0, 12).map(formatItem) : ["- 无符合硬条件连板标的（说明今日连板梯队存在硬伤，明日宜严控仓位或转向低位首板）"]),
+    `【已定量锁定 · 明日主选（最多 3 只，严禁增删）】`,
+    ...(result.passedHighBoard.length > 0 ? result.passedHighBoard.slice(0, 3).map(formatItem) : ["- 无符合硬条件连板标的（明日严控仓位，仅看低位首板或空仓）"]),
     "",
-    `【硬条件通过 · 换手首板候选（共 ${result.passedLowBoard.length} 只）】`,
-    ...(result.passedLowBoard.length > 0 ? result.passedLowBoard.slice(0, 8).map(formatItem) : ["- 无"]),
+    `【已定量锁定 · 首板备选（最多 2 只，严禁增删）】`,
+    ...(result.passedLowBoard.length > 0 ? result.passedLowBoard.slice(0, 2).map(formatItem) : ["- 无合规首板"]),
     "",
-    `【被硬条件否决的连板踩雷样本（防追高参考，仅列关键高位）】`,
-    ...result.rejected.slice(0, 10).map(formatItem),
+    `【已定量锁定 · 高危排雷（最多 3 只）】`,
+    ...result.rejected.slice(0, 3).map(formatItem),
   ];
 
   if (result.marketContext.trim()) {
-    blocks.push("", "【近几日连续情绪历史参照】", result.marketContext.trim());
+    blocks.push("", "【历史情绪走势（仅截至昨日，严禁把昨日股票/板数/题材套用到今日）】", result.marketContext.trim());
   }
 
   return blocks.join("\n");

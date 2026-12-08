@@ -2,13 +2,19 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildPredictionMessages } from "../src/ai/prompts.ts";
 import {
   formatMarketContextForPrompt,
   loadCachedMarketDays,
   summarizeMarketDays,
   type RawMarketDay,
 } from "../src/market/review.ts";
-import { computePriorMaxBoard, evaluateHardRules, type KLineBar } from "../src/market/screener.ts";
+import {
+  computePriorMaxBoard,
+  evaluateHardRules,
+  formatScreenerForPrompt,
+  type KLineBar,
+} from "../src/market/screener.ts";
 
 const tempDirs: string[] = [];
 
@@ -139,5 +145,99 @@ describe("Market Context Engine (review.mjs compatible)", () => {
       bars.push({ date: `2026-12-0${i}`, open: px, close: px, high: px, low: px, volume: 100 });
     }
     expect(computePriorMaxBoard(bars, "000001")).toBe(5);
+  });
+
+  test("formatScreenerForPrompt includes next-board progression & max-board anchor, and buildPredictionMessages omits blogger contamination", () => {
+    const passedStock = {
+      code: "000521",
+      name: "长虹美菱",
+      lbc: 3,
+      price: 6.07,
+      floatCapYi: 53.1,
+      amountYi: 4.74,
+      turnoverPct: 9.16,
+      theme: "白色家电",
+      boardType: "换手板",
+      firstTime: "09:31:33",
+      lastTime: "09:31:33",
+      zbc: 0,
+      sixMonthMaxBoard: 0,
+      sixMonthHad5Plus: false,
+      dev10Pct: 24,
+      dev30Pct: 28,
+      passed: true,
+      rejectReasons: [],
+      bucket: "high_board" as const,
+      notes: ["黄金市值 53.1亿"],
+    };
+
+    const promptText = formatScreenerForPrompt({
+      isTradingDay: true,
+      dateStr: "2026-12-08",
+      marketStats: {
+        dateStr: "2026-12-08",
+        upCount: 0,
+        downCount: 0,
+        turnoverYi: 15687,
+        ztCount: 108,
+        dtCount: 4,
+        zbCount: 25,
+        sealRatePct: 81,
+        maxLbc: 4,
+        maxLbcNames: ["电科网安(002268)"],
+        topThemes: [{ theme: "白色家电", count: 5 }],
+        yesterdayPremiumPct: 5.21,
+      },
+      marketContext: "",
+      cycleHint: "修复/普涨加速",
+      candidates: [passedStock],
+      passedHighBoard: [passedStock],
+      passedLowBoard: [],
+      rejected: [],
+    });
+
+    expect(promptText).toContain("今日真实最高连板：4板（电科网安(002268)）");
+    expect(promptText).toContain("长虹美菱(000521) 3板(明日3进4)");
+
+    const msgs = buildPredictionMessages({
+      dateStr: "2026-12-08",
+      screenerPromptText: promptText,
+      recentViewpoints: [
+        {
+          id: 1,
+          itemKey: "old-post",
+          bloggerId: "11520081",
+          bloggerName: "风一样的胖刺猬",
+          kind: "post",
+          topicId: "t",
+          topicTitle: "旧帖",
+          url: "https://www.tgb.cn/a/t",
+          publishedAt: "2026-12-07 20:00",
+          rawContent: "华映科技量子科技",
+          contextText: "",
+          summary: "旧帖华映科技量子科技",
+          mentionedStocks: ["华映科技"],
+          sectors: ["量子科技"],
+          stance: "看多",
+          logic: "",
+          actionTrigger: "",
+          cycleStage: "",
+          patternMatch: "",
+          decisionPrediction: "",
+          consistencyCheck: "",
+          sentimentVerification: "",
+          auctionAnchors: [],
+          stockStrategies: [],
+          executionPlaybook: { goPlan: "", stopPlan: "", forbidden: "" },
+          reviewActions: [],
+          signalLevel: "major",
+          isNoise: false,
+          pushedAt: null,
+          createdAt: "",
+        },
+      ],
+    });
+    expect(msgs[1]?.content).not.toContain("华映科技");
+    expect(msgs[1]?.content).not.toContain("量子科技");
   });
 });
