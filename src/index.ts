@@ -383,14 +383,11 @@ function createCli(): Command {
         const db = new TrackerDB(config.paths.dbPath);
 
         try {
-          const autoSeed = Boolean(opts.seedFirst) && db.countSeenItems() === 0;
-          if (autoSeed) {
-            console.log(pc.cyan("检测到首次空库，自动执行 --seed 建立基线…"));
-          }
           const result = await runOnce(
             { config, bloggers, db },
             {
-              seed: Boolean(opts.seed) || autoSeed,
+              seed: Boolean(opts.seed),
+              seedFirst: Boolean(opts.seedFirst),
               latest,
               mockAi: Boolean(opts.mockAi),
               noPush: opts.push === false,
@@ -530,20 +527,15 @@ function createCli(): Command {
                 );
               }
 
-              const shouldSeedNow = Boolean(opts.seedFirst) && db.countSeenItems() === 0;
-              if (shouldSeedNow) {
-                console.log(pc.cyan(`[${formatClock()}] 检测到首次空库，自动执行 --seed 建立基线…`));
-              }
-
               const res = await runOnce(
                 {
                   config,
                   bloggers,
                   db,
-                  llmClient: shouldSeedNow ? null : persistentPool,
+                  llmClient: opts.mockAi ? null : persistentPool,
                 },
                 {
-                  seed: shouldSeedNow,
+                  seedFirst: Boolean(opts.seedFirst),
                   mockAi: Boolean(opts.mockAi),
                   noPush: opts.push === false,
                   llmSelector: opts.llm,

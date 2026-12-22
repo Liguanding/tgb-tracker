@@ -509,6 +509,13 @@ export class TrackerDB {
       .run(input.userId, input.userName, input.alias ?? null, input.url, now);
   }
 
+  hasBlogger(userId: string): boolean {
+    const row = this.db
+      .query("SELECT 1 FROM bloggers WHERE user_id = ?1 LIMIT 1")
+      .get(userId);
+    return row !== null;
+  }
+
   countSeenItems(): number {
     const row = this.db.query("SELECT COUNT(*) AS cnt FROM seen_items").get() as { cnt: number };
     return row.cnt;

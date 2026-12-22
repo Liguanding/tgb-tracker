@@ -36,6 +36,7 @@ const COOKIE_ALERT_COOLDOWN_MS = 2 * 60 * 60 * 1000;
 
 export interface RunOnceOptions {
   seed?: boolean;
+  seedFirst?: boolean;
   latest?: number;
   mockAi?: boolean;
   noPush?: boolean;
@@ -182,6 +183,11 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
     stats.cookieExpired = collected.cookieExpired;
     stats.warnings = collected.warnings;
 
+    const isNewBlogger = !deps.db.hasBlogger(collected.bloggerId);
+    const shouldSeedBlogger =
+      Boolean(options.seed) ||
+      (Boolean(options.seedFirst) && (isNewBlogger || deps.db.countSeenItems() === 0));
+
     deps.db.upsertBlogger({
       userId: collected.bloggerId,
       userName: collected.bloggerName,
@@ -202,7 +208,7 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
     const now = options.now ?? new Date();
     for (const item of collected.items) {
       if (
-        !options.seed &&
+        !shouldSeedBlogger &&
         !options.latest &&
         isItemOlderThanRetention(item.publishedAt, deps.config.retentionDays, now)
       ) {
@@ -215,7 +221,7 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
     }
     stats.unseenCount = unseenItems.length;
 
-    if (options.seed) {
+    if (shouldSeedBlogger) {
       for (const item of unseenItems) {
         deps.db.markSeen({
           itemKey: item.itemKey,
@@ -228,7 +234,7 @@ export async function runOnce(deps: PipelineDeps, options: RunOnceOptions = {}):
         });
         stats.seededCount += 1;
       }
-      log(`[${collected.bloggerName}] --seed 完成：共标记 ${stats.seededCount} 条基线内容`);
+      log(`[${collected.bloggerName}] 首次接入/基线 --seed 完成：共标记 ${stats.seededCount} 条基线内容`);
       summary.totalFetched += stats.fetchedCount;
       summary.bloggers.push(stats);
       continue;

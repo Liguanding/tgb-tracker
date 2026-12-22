@@ -668,4 +668,126 @@ describe("runOnce pipeline", () => {
     expect(capturedDigestUserPrompt).toContain("长虹美菱(000521)");
     db.close();
   });
+
+  test("runOnce --seed-first seeds newly added blogger without affecting existing blogger pushes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tgb-seed-first-"));
+    tempDirs.push(dir);
+    const config = makeConfig(dir);
+    const db = new TrackerDB(config.paths.dbPath);
+
+    // Pre-populate existing blogger "252069" and one seen item
+    db.upsertBlogger({
+      userId: "252069",
+      userName: "测试游资",
+      alias: "测试游资",
+      url: "https://www.tgb.cn/blog/252069",
+    });
+    db.markSeen({
+      itemKey: "post:old-seen",
+      bloggerId: "252069",
+      kind: "post",
+      topicId: "old-seen",
+      contentHash: "hash-old",
+      publishedAt: "2026-12-22 10:00",
+    });
+
+    const bloggers: BloggerConfig[] = [
+      {
+        id: "252069",
+        alias: "测试游资",
+        trackPosts: true,
+        trackAuthorReplies: false,
+        trackCrossReplies: false,
+        maxActiveTopics: 2,
+        maxReplyTopics: 2,
+      },
+      {
+        id: "7737030",
+        alias: "jl韭菜抄家",
+        trackPosts: true,
+        trackAuthorReplies: false,
+        trackCrossReplies: false,
+        maxActiveTopics: 2,
+        maxReplyTopics: 2,
+      },
+    ];
+
+    const client: TaogubaClient = {
+      hasCookie: () => true,
+      async getUserProfile(id) {
+        return {
+          userId: id,
+          userName: id === "7737030" ? "jl韭菜抄家" : "测试游资",
+          url: `https://www.tgb.cn/blog/${id}`,
+          fansCount: 0,
+          followingCount: 0,
+        };
+      },
+      async getUserPosts(id) {
+        return [
+          {
+            newTopicId: `topic-${id}`,
+            title: id === "7737030" ? "应用二波" : "新主帖",
+            viewCount: 100,
+            replyCount: 0,
+            postedAt: "2026-12-22 14:00",
+            url: `https://www.tgb.cn/a/topic-${id}`,
+          },
+        ];
+      },
+      async getUserReplies() {
+        return [];
+      },
+      async fetchTopic(topicId) {
+        const isNew = topicId === "topic-7737030";
+        return {
+          topicId: isNew ? "2" : "1",
+          newTopicId: topicId,
+          url: `https://www.tgb.cn/a/${topicId}`,
+          title: isNew ? "应用二波" : "新主帖",
+          author: isNew ? "jl韭菜抄家" : "测试游资",
+          authorId: isNew ? "7737030" : "252069",
+          publishedAt: "2026-12-22 14:00",
+          viewCount: 100,
+          replyCount: 0,
+          likeCount: 5,
+          content: isNew ? "历史主帖，首次接入应静默建基线。" : "AI 算力龙头承接有力，关注均线买点。",
+          contentHtml: "<p>content</p>",
+          images: [],
+          replies: [],
+          page: 1,
+          totalPages: 1,
+          sort: "latest",
+        };
+      },
+    };
+
+    const sent: NotificationPayload[] = [];
+    const notifier: Notifier = {
+      hasChannels: () => true,
+      configuredChannels: () => ["dingtalk"],
+      async send(payload) {
+        sent.push(payload);
+        return [{ channel: "dingtalk", ok: true }];
+      },
+    };
+
+    const res = await runOnce(
+      { config, bloggers, db, client, notifier, log: () => {}, warn: () => {} },
+      { seedFirst: true, mockAi: true, now: new Date("2026-12-22T14:30:00+08:00") },
+    );
+
+    const oldStats = res.bloggers.find((b) => b.bloggerId === "252069")!;
+    const newStats = res.bloggers.find((b) => b.bloggerId === "7737030")!;
+    expect(oldStats.seededCount).toBe(0);
+    expect(oldStats.processedCount).toBe(1);
+    expect(oldStats.pushedCount).toBe(1);
+
+    expect(newStats.seededCount).toBe(1);
+    expect(newStats.processedCount).toBe(0);
+    expect(newStats.pushedCount).toBe(0);
+    expect(db.hasBlogger("7737030")).toBe(true);
+    expect(sent.length).toBe(1);
+    db.close();
+  });
 });

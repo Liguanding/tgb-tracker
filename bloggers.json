@@ -8,5 +8,15 @@
     "trackCrossReplies": true,
     "maxActiveTopics": 5,
     "maxReplyTopics": 5
+  },
+  {
+    "id": "7737030",
+    "alias": "jl韭菜抄家",
+    "playbookFile": "./playbooks/7737030.md",
+    "trackPosts": true,
+    "trackAuthorReplies": true,
+    "trackCrossReplies": true,
+    "maxActiveTopics": 5,
+    "maxReplyTopics": 5
   }
 ]
